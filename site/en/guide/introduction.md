@@ -12,7 +12,7 @@ Everything is MIT licensed and free of charge.
 | **Edit together** | Several people can edit the same page at once, and changes appear on everyone's screen right away |
 | **Find** | Full-text search with strong Japanese support, backlinks, `@` mentions, tags and folders |
 | **Workspaces** | A **private** workspace just for you (drafts, notes) and **shared** workspaces for invited people (company wiki, department wikis). System administrators create shared workspaces |
-| **Permissions** | Workspace roles (workspace admin, member, viewer) and read/write permissions on each page |
+| **Permissions** | Workspace roles (workspace admin, member (can edit), member (read only)) and read/write permissions on each page |
 | **Confidential pages** | A page shared with only some people never appears in anyone else's list or search results. Not even its title leaks (images, attachments, and comments on the page are not restricted) |
 | **Nothing sent outside** | ofuro-wiki never sends data outside on its own (no telemetry, no usage statistics). It connects outside only when a user embeds something like YouTube, or when an administrator turns on link previews |
 | **Audit log** | Records sign-ins, page creation and changes, permission changes, folder operations, and more. It can also record who opened which page (off by default) |

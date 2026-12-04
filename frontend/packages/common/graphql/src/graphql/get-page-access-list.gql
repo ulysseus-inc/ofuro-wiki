@@ -1,0 +1,16 @@
+query getPageAccessList($docId: String!, $workspaceId: String!) {
+  workspace(id: $workspaceId) {
+    doc(docId: $docId) {
+      pageAccessList {
+        role
+        reason
+        user {
+          id
+          name
+          email
+          avatarUrl
+        }
+      }
+    }
+  }
+}

@@ -429,17 +429,14 @@ export class SyncGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
 
     // #97: ドキュメント単位の判定。判定は PermissionService に委ねる
-    if (
-      !(await this.canDoc(
-        data.spaceType,
-        data.spaceId,
-        data.docId,
-        conn?.userId,
-        'Doc_Read',
-      ))
-    ) {
-      return err('ACCESS_DENIED', 'Access denied to this doc');
-    }
+    // #314: 読めないページは、存在しないページと同じ空の応答にする（拒否で存在を伝えない）
+    const readable = await this.canDoc(
+      data.spaceType,
+      data.spaceId,
+      data.docId,
+      conn?.userId,
+      'Doc_Read',
+    );
 
     try {
       let stateVector: Uint8Array | undefined;
@@ -447,11 +444,9 @@ export class SyncGateway implements OnGatewayConnection, OnGatewayDisconnect {
         stateVector = Buffer.from(data.stateVector, 'base64');
       }
 
-      const result = await this.syncService.loadDoc(
-        data.spaceId,
-        data.docId,
-        stateVector,
-      );
+      const result = readable
+        ? await this.syncService.loadDoc(data.spaceId, data.docId, stateVector)
+        : await this.syncService.loadEmptyDoc(stateVector);
 
       this.logger.debug(
         `space:load-doc response for ${data.docId}: missing=${result.missing.length}bytes state=${result.state.length}bytes`,
@@ -490,13 +485,15 @@ export class SyncGateway implements OnGatewayConnection, OnGatewayDisconnect {
       return err('INTERNAL', 'Connection not found');
 
     // H-1: メンバーシップ検証（書き込みアクセス）
+    // v0.3.1 #315: reader はここで断る。例外は、そのページに個別の編集可能があるときだけ
     if (
       !(await this.hasSpaceAccess(
         data.spaceType,
         data.spaceId,
         conn.userId,
         true,
-      ))
+      )) &&
+      !(await this.canPushAsPageEditor(data, conn.userId))
     ) {
       this.logger.warn(
         `space:push-doc-update rejected — user ${conn.userId ?? 'anonymous'} lacks write access to ${data.spaceType}:${data.spaceId}`,
@@ -866,10 +863,11 @@ export class SyncGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
     // #97: ⚠️ awareness は本文を流さないが、**誰がその doc を開いているか**が漏れる。
     // 「役員が3人で何かを編集している」は、本文が読めなくても情報である
+    // #314: 部屋には入れず、成功だけ返す（拒否で存在を伝えない）
     if (
       !(await this.canDoc(spaceType, spaceId, docId, conn.userId, 'Doc_Read'))
     ) {
-      return err('ACCESS_DENIED', 'Access denied to this doc');
+      return ok({ clientId: client.id });
     }
 
     const room = awarenessRoom(spaceType, spaceId, docId);
@@ -1023,6 +1021,33 @@ export class SyncGateway implements OnGatewayConnection, OnGatewayDisconnect {
     });
 
     return authorized;
+  }
+
+  /**
+   * v0.3.1 #315: ワークスペースの書き込みの門で断られた人（reader）を、
+   * このページに限って通すか（docs/permission-matrix.md 3.2）。
+   *
+   * ⚠️ **門は外さない。** 通すのは、読めるワークスペースで、そのページの
+   * `Doc_Update` を持つときだけ。reader が `Doc_Update` を持つのは個別の
+   * 編集可能だけ（一般アクセスでは上げない）。ルート文書・フォルダ・新しい
+   * ページは個別の設定を持たないため、ここを通らない（ページの外は断ったまま）。
+   */
+  private async canPushAsPageEditor(
+    data: { spaceType: string; spaceId: string; docId: string },
+    userId: string | undefined,
+  ): Promise<boolean> {
+    if (
+      !(await this.hasSpaceAccess(data.spaceType, data.spaceId, userId, false))
+    ) {
+      return false;
+    }
+    return this.canDoc(
+      data.spaceType,
+      data.spaceId,
+      data.docId,
+      userId,
+      'Doc_Update',
+    );
   }
 
   /**

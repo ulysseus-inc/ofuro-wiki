@@ -8,11 +8,16 @@ import {
   Int,
   registerEnumType,
 } from '@nestjs/graphql';
-import { UseGuards } from '@nestjs/common';
+import { ForbiddenException, UseGuards } from '@nestjs/common';
 import { BlobService } from './blob.service';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { WorkspaceMemberGuard } from '../../common/guards/workspace-member.guard';
-import { WorkspaceRole } from '../../common/decorators/workspace-role.decorator';
+import {
+  WORKSPACE_ROLE_RANK,
+  WorkspaceRole,
+} from '../../common/decorators/workspace-role.decorator';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { WorkspaceService } from '../workspace/workspace.service';
 import GraphQLJSON from 'graphql-type-json';
 import GraphQLUpload from 'graphql-upload/GraphQLUpload.mjs';
 
@@ -90,7 +95,11 @@ class BlobUploadInit {
 @Resolver()
 @UseGuards(JwtAuthGuard, WorkspaceMemberGuard)
 export class BlobResolver {
-  constructor(private blobService: BlobService) {}
+  constructor(
+    private blobService: BlobService,
+    // #313: 完全な削除は、ワークスペースの実効の役割で断る
+    private workspaceService: WorkspaceService,
+  ) {}
 
   @Query(() => [ListedBlob])
   @WorkspaceRole('reader')
@@ -156,27 +165,41 @@ export class BlobResolver {
     }
     const data = Buffer.concat(chunks);
     // filename はフロントエンドが設定した blob key（例: base64 SHA256）を使用
-    return this.blobService.setBlob(workspaceId, data, mimetype, filename || undefined);
+    return this.blobService.setClientBlob(workspaceId, data, mimetype, filename || undefined);
   }
 
   @Mutation(() => Boolean)
   @WorkspaceRole('member')
   async deleteBlob(
+    @CurrentUser() user: { id: string },
     @Args('workspaceId', { type: () => String }) workspaceId: string,
     @Args('key') key: string,
     @Args('permanently', { type: () => Boolean, nullable: true }) permanently?: boolean,
   ) {
-    if (permanently) {
-      return this.blobService.deleteBlobPermanently(workspaceId, key);
+    if (!permanently) {
+      return this.blobService.deleteBlob(workspaceId, key);
     }
-    return this.blobService.deleteBlob(workspaceId, key);
+
+    // #313: 戻せないため、画面で隠すだけでなくここで断る（ワークスペース管理者以上）
+    await this.requireManager(workspaceId, user.id);
+    return this.blobService.deleteBlobPermanently(workspaceId, key);
   }
 
+  /** #313: 完全な削除は戻せないため、ワークスペース管理者以上 */
   @Mutation(() => Boolean)
-  @WorkspaceRole('member')
+  @WorkspaceRole('admin')
   async releaseDeletedBlobs(
     @Args('workspaceId', { type: () => String }) workspaceId: string,
   ): Promise<boolean> {
     return this.blobService.releaseDeletedBlobs(workspaceId);
+  }
+
+  /** ワークスペース管理者以上か。共有のシステム管理者は owner で返る（effectiveRole） */
+  private async requireManager(workspaceId: string, userId: string) {
+    const role = await this.workspaceService.effectiveRole(workspaceId, userId);
+    const rank = WORKSPACE_ROLE_RANK[role ?? ''] ?? 0;
+    if (rank < WORKSPACE_ROLE_RANK.admin) {
+      throw new ForbiddenException("Requires 'admin' role in this workspace");
+    }
   }
 }

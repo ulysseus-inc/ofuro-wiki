@@ -82,7 +82,7 @@ export class BlobController {
     const data = Buffer.concat(chunks);
     const mime = req.headers['content-type'] || undefined;
 
-    const resultKey = await this.blobService.setBlob(workspaceId, data, mime, key);
+    const resultKey = await this.blobService.setClientBlob(workspaceId, data, mime, key);
     res.json({ key: resultKey });
   }
 }

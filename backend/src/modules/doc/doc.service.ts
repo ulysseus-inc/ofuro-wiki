@@ -132,6 +132,14 @@ export class DocService {
     return true;
   }
 
+  /** v0.3.1 #346: 「メンバーを管理」に出す利用者の情報 */
+  async findUsers(userIds: string[]) {
+    return this.prisma.user.findMany({
+      where: { id: { in: userIds } },
+      select: { id: true, name: true, email: true, avatarUrl: true },
+    });
+  }
+
   /**
    * #97: 個別の権限を持つ利用者の一覧（8章 `grantedUsersList`）。
    *

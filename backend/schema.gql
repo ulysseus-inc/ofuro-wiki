@@ -299,6 +299,7 @@ type DocType {
   id: String!
   lastUpdaterId: String
   mode: String!
+  pageAccessList: [PageAccess!]!
   permissions: DocPermissionsType
   public: Boolean!
   summary: String
@@ -535,6 +536,20 @@ type OidcTestResultType {
   message: String!
   ok: Boolean!
   tokenEndpoint: String
+}
+
+type PageAccess {
+  reason: PageAccessReason!
+  role: DocRole!
+  user: DocGrantedUserInfo!
+}
+
+"""ページの権限が何で決まったか（docs/doc-sharing.md 7 章）"""
+enum PageAccessReason {
+  Admin
+  General
+  Individual
+  ReaderLimit
 }
 
 type PageInfo {

@@ -11,9 +11,7 @@ import { ErrorBoundary } from 'react-error-boundary';
 
 import { CloudSvg } from '../cloud-svg';
 import { CopyLinkButton } from './copy-link-button';
-import { MembersPermission } from './general-access';
 import * as styles from './index.css';
-import { InviteInput } from './invite-member-editor';
 import { MembersRow } from './member-management';
 import type { ShareMenuProps } from './share-menu';
 
@@ -57,7 +55,6 @@ export const AFFiNESharePage = (
     onClickMembers: () => void;
   }
 ) => {
-  const t = useI18n();
   const {
     workspaceMetadata: { id: workspaceId },
   } = props;
@@ -87,29 +84,25 @@ export const AFFiNESharePage = (
     );
   }
 
+  // v0.3.1 #346: 使う層の人は共有の設定を変えられない。リンクのコピーだけを出す
+  // （docs/doc-sharing.md 7 章）
+  if (!canManageUsers) {
+    return (
+      <div className={styles.content}>
+        <CopyLinkButton workspaceId={workspaceId} />
+      </div>
+    );
+  }
+
+  // v0.3.1 #346: ページの権限は「メンバーを管理」1 か所で決める（docs/doc-sharing.md 7 章）。
+  // 「ワークスペースのメンバー」の行はワークスペースの役割を変えるように見えたため、
+  // 「メンバーを管理」の頭（その他のワークスペースメンバー）へ移した
   return (
     <div className={styles.content}>
       <div className={styles.columnContainerStyle}>
         <div className={styles.memberRowsStyle}>
-          {canManageUsers && <InviteInput onFocus={props.onClickInvite} />}
           <MembersRow onClick={props.onClickMembers} />
         </div>
-
-        <div className={styles.generalAccessStyle}>
-          {t['com.affine.share-menu.generalAccess']()}
-        </div>
-        <MembersPermission
-          openPaywallModal={props.openPaywallModal}
-          hittingPaywall={!!props.hittingPaywall}
-          disabled={!canManageUsers}
-        />
-        {/*
-          #131: ⚠️ **「リンクを持っている全員」（公開リンク）の行は出さない。**
-          公開リンクは仕様上**未実装**（docs/doc-sharing.md §2・§8）で、
-          バックエンドはページの `public` を読み取りの許可に使っていない。
-          出すと「読み取り専用」と表示されるのに**誰もリンクで読めない**
-          （2026-09-11 実測）。部品ごと削除した
-        */}
       </div>
       <Divider className={styles.divider} />
       <CopyLinkButton workspaceId={workspaceId} />

@@ -133,16 +133,17 @@ test.describe('共有メニューで人を選んだときの権限（#298）', (
       .first()
       .click();
 
-    // 「他のメンバーを招待」→ 名前で探して選ぶ
-    await page.getByPlaceholder('他のメンバーを招待').first().click({ timeout: 30_000 });
-    await page.getByPlaceholder('他のメンバーを招待').last().fill('e2e-shrole-member');
+    // v0.3.1 #346: 「メンバーを管理」→「人を追加」→ 名前で探して選ぶ
+    await page.getByTestId('share-menu-manage-members').click({ timeout: 30_000 });
+    await page.getByText('人を追加', { exact: true }).click({ timeout: 30_000 });
+    await page.getByPlaceholder('名前やメールアドレスで探す').last().fill('e2e-shrole-member');
     await page.getByText(MEMBER.email).first().click({ timeout: 15_000 });
 
     // ⚠️ 選んだときの権限の表示が「編集可能」
     await expect(page.getByRole('button', { name: '編集可能' })).toBeVisible();
     await expect(page.getByRole('button', { name: '管理可能' })).toHaveCount(0);
 
-    await page.getByRole('button', { name: '招待', exact: true }).click();
+    await page.getByRole('button', { name: '追加', exact: true }).click();
 
     // サーバーにも Editor で記録される（表示だけ変えて中身が Manager、を見逃さない）
     await expect

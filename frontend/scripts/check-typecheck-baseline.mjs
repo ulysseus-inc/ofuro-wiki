@@ -20,7 +20,7 @@
 import { spawnSync } from 'node:child_process';
 
 /** 既知の未修正件数。**これを上回ったら失敗させる。** */
-const TYPECHECK_BASELINE = 107;
+const TYPECHECK_BASELINE = 106;
 
 /**
  * tsc --build の終了コード。

@@ -9,6 +9,7 @@
  * 実行方法:
  *   cd e2e && npx playwright test integration.spec.ts
  */
+import { createHash } from 'node:crypto';
 import { test as base, expect, type BrowserContext, type Page } from '@playwright/test';
 import {
   TEST_USER,
@@ -1921,9 +1922,10 @@ test.describe('アクセス制御（ワークスペース越境防止）', () =>
     );
     const wsId = created.data?.createWorkspace?.id;
     expect(wsId).toBeTruthy();
-    const KEY = 'authz-blob-key';
-    const blobUrl = `${API}/api/workspaces/${wsId}/blobs/${KEY}`;
     const ORIGINAL = 'original-bytes';
+    // #313: キーは中身のハッシュ（サーバーが一致を確かめる）
+    const KEY = createHash('sha256').update(ORIGINAL).digest('base64url');
+    const blobUrl = `${API}/api/workspaces/${wsId}/blobs/${KEY}`;
 
     /** graphql-upload の multipart（ブラウザの setBlob と同じ形） */
     async function upload(cookie: string, query: string, variables: Record<string, unknown>, field: string) {
@@ -2414,11 +2416,10 @@ test.describe('ページ単位の権限', () => {
     }
   });
 
-  test('doc Manager でも自分より強いロールは配れない', async () => {
-    // ⚠️ **`Doc_Users_Manage` の有無だけでは足りない。** これを持つのは
-    // Owner と Manager だが、Manager が `Owner` を配れると
-    // **自分を Owner に昇格でき**（Doc_TransferOwner / Doc_Delete を得る）、
-    // 権限機構が意味を失う。
+  test('ページの権限を持つメンバーでも、自分を所有者に上げられない', async () => {
+    // ⚠️ 自分を Owner に昇格できると（Doc_TransferOwner / Doc_Delete を得る）、
+    // 権限機構が意味を失う。v0.3.1（#315）で使う層には管理可能を配らなくなったため、
+    // 配れる最も強い権限（編集可能）から昇格できないことを見る。
     const ownerCookie = await authCookie(OWNER.email, OWNER.password);
     const memberCookie = await authCookie(MEMBER.email, MEMBER.password);
 
@@ -2442,8 +2443,8 @@ test.describe('ページ単位の権限', () => {
 
       await upsertDoc(ownerCookie, wsId, SECRET_DOC, '役員限定ページ', '機密の本文');
 
-      // メンバーを doc Manager にする（Doc_Users_Manage を持つ）
-      const granted = await gql(
+      // v0.3.1 #315: 管理可能（doc Manager）は配れない。使う層に共有の設定を変える力を渡さない
+      const asManager = await gql(
         ownerCookie,
         `mutation ($i: GrantDocUserRolesInput!) { grantDocUserRoles(input: $i) }`,
         {
@@ -2455,22 +2456,22 @@ test.describe('ページ単位の権限', () => {
           },
         },
       );
-      expect(granted.errors).toBeUndefined();
+      expect(asManager.errors?.length ?? 0).toBeGreaterThan(0);
 
-      // Manager として正当な付与（同じ強さ）は通ること
-      const sameLevel = await gql(
-        memberCookie,
+      // 配れる最も強い権限（編集可能）を付けたメンバーから、昇格を試みる
+      const granted = await gql(
+        ownerCookie,
         `mutation ($i: GrantDocUserRolesInput!) { grantDocUserRoles(input: $i) }`,
         {
           i: {
             workspaceId: wsId,
             docId: SECRET_DOC,
             userIds: [meId],
-            role: 'Manager',
+            role: 'Editor',
           },
         },
       );
-      expect(sameLevel.errors).toBeUndefined();
+      expect(granted.errors).toBeUndefined();
 
       // ⚠️ 自分を Owner に上げる経路は2つある。両方塞がっていること
       const escalations = [
@@ -2489,12 +2490,20 @@ test.describe('ページ単位の権限', () => {
         expect(res.errors?.length ?? 0).toBeGreaterThan(0);
       }
 
+      // 管理可能（共有の設定を変える力）への昇格も塞がっていること
+      const toManager = await gql(
+        memberCookie,
+        `mutation ($i: UpdateDocUserRoleInput!) { updateDocUserRole(input: $i) }`,
+        { i: { workspaceId: wsId, docId: SECRET_DOC, userId: meId, role: 'Manager' } },
+      );
+      expect(toManager.errors?.length ?? 0).toBeGreaterThan(0);
+
       // 実際に昇格していないこと（エラーの有無だけでは足りない）
       const after = await gql(
         memberCookie,
         `query ($w: String!, $d: String!) {
           workspace(id: $w) {
-            doc(docId: $d) { permissions { Doc_Delete Doc_TransferOwner } }
+            doc(docId: $d) { permissions { Doc_Delete Doc_TransferOwner Doc_Users_Manage } }
           }
         }`,
         { w: wsId, d: SECRET_DOC },
@@ -2502,6 +2511,7 @@ test.describe('ページ単位の権限', () => {
       const perm = after.data?.workspace?.doc?.permissions;
       expect(perm.Doc_Delete).toBe(false);
       expect(perm.Doc_TransferOwner).toBe(false);
+      expect(perm.Doc_Users_Manage).toBe(false);
     } finally {
       // #297: 共有を消せるのはシステム管理者だけ
       await deleteWorkspaceAsAdmin(API, wsId);
@@ -2867,12 +2877,18 @@ test.describe('入力検証・セキュリティヘッダ', () => {
     expect(wsId).toBeTruthy();
 
     try {
-      const put = async (key: string, mime: string, body: string) =>
-        fetch(`${API}/api/workspaces/${wsId}/blobs/${key}`, {
+      // #313: キーは中身のハッシュ（サーバーが一致を確かめる）。置いたキーを返す
+      const put = async (mime: string, body: string | Buffer) => {
+        const data = typeof body === 'string' ? Buffer.from(body) : body;
+        const key = createHash('sha256').update(data).digest('base64url');
+        const res = await fetch(`${API}/api/workspaces/${wsId}/blobs/${key}`, {
           method: 'PUT',
           headers: { 'Content-Type': mime, Cookie: cookie },
-          body,
+          body: data,
         });
+        expect(res.ok).toBe(true);
+        return key;
+      };
       const get = (key: string) =>
         fetch(`${API}/api/workspaces/${wsId}/blobs/${key}`, {
           headers: { Cookie: cookie },
@@ -2881,29 +2897,28 @@ test.describe('入力検証・セキュリティヘッダ', () => {
       // SVG（スクリプト混入の危険型）→ インライン表示は維持しつつ、
       // nosniff + CSP(default-src 'none'; sandbox) で直接ナビゲーション時の
       // スクリプト実行を無効化する（<img>経由ではそもそも実行されない）。
-      await put('evil-svg', 'image/svg+xml', '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
-      const svg = await get('evil-svg');
+      const svgKey = await put('image/svg+xml', '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+      const svg = await get(svgKey);
       expect(svg.headers.get('x-content-type-options')).toBe('nosniff');
       const svgCsp = svg.headers.get('content-security-policy') ?? '';
       expect(svgCsp).toContain("default-src 'none'");
       expect(svgCsp).toContain('sandbox');
 
       // HTML → 添付ダウンロード + octet-stream
-      await put('evil-html', 'text/html', '<html><body><script>alert(1)</script></body></html>');
-      const html = await get('evil-html');
+      const htmlKey = await put('text/html', '<html><body><script>alert(1)</script></body></html>');
+      const html = await get(htmlKey);
       expect(html.headers.get('content-type') ?? '').toContain('application/octet-stream');
       expect(html.headers.get('content-disposition') ?? '').toContain('attachment');
 
       // 先頭空白付き " text/html" も trim 判定で添付DLに倒す（空白バイパス対策）
-      await put('evil-html-ws', ' text/html', '<html><script>alert(1)</script></html>');
-      const htmlWs = await get('evil-html-ws');
+      const htmlWsKey = await put(' text/html', '<html><script>alert(1)</script></html>');
+      const htmlWs = await get(htmlWsKey);
       expect(htmlWs.headers.get('content-type') ?? '').toContain('application/octet-stream');
       expect(htmlWs.headers.get('content-disposition') ?? '').toContain('attachment');
 
       // PNG（安全な画像型）→ インライン表示のまま、ただし nosniff は付与
-      const pngBytes = Buffer.from('89504e470d0a1a0a', 'hex').toString('binary');
-      await put('safe-png', 'image/png', pngBytes);
-      const png = await get('safe-png');
+      const pngKey = await put('image/png', Buffer.from('89504e470d0a1a0a', 'hex'));
+      const png = await get(pngKey);
       expect(png.headers.get('content-type') ?? '').toContain('image/png');
       expect(png.headers.get('content-disposition') ?? '').not.toContain('attachment');
       expect(png.headers.get('x-content-type-options')).toBe('nosniff');
@@ -3549,7 +3564,8 @@ test.describe('共有メニュー（#131）', () => {
 
       // ⚠️ まずメニューが読み込み終わったことを確かめる（スケルトンのままだと
       // 「行が無い」が素通りする）
-      await expect(page.getByText('ワークスペースのメンバー').first()).toBeVisible({
+      // v0.3.1 #346: 共有メニューには「メンバーを管理」と「リンクをコピー」だけ
+      await expect(page.getByTestId('share-menu-manage-members')).toBeVisible({
         timeout: 30_000,
       });
 

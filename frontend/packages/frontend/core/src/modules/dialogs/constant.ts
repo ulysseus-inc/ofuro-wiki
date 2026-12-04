@@ -42,6 +42,8 @@ export type GLOBAL_DIALOG_SCHEMA = {
 };
 
 export type WORKSPACE_DIALOG_SCHEMA = {
+  /** v0.3.1 #315: ページ単位の編集権限ではできない操作をしたとき（docs/permission-matrix.md 3.2） */
+  'page-only-notice': () => void;
   setting: (props: { activeTab?: SettingTab; scrollAnchor?: string }) => void;
   'doc-info': (props: { docId: string }) => void;
   'doc-selector': (props: {

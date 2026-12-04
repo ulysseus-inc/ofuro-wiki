@@ -1,6 +1,7 @@
 import type { WorkspaceServerService } from '@ofuro/core/modules/cloud';
 import {
   type DocRole,
+  getPageAccessListQuery,
   getPageGrantedUsersListQuery,
   type GrantDocUserRolesInput,
   grantDocUserRolesMutation,
@@ -43,6 +44,27 @@ export class DocGrantedUsersStore extends Store {
       throw new Error(`Doc ${docId} is not readable`);
     }
     return doc.grantedUsersList;
+  }
+
+  /** v0.3.1 #346: ワークスペースの全員の、このページの権限と理由（docs/doc-sharing.md 7 章） */
+  async fetchPageAccessList(
+    workspaceId: string,
+    docId: string,
+    signal?: AbortSignal
+  ) {
+    if (!this.workspaceServerService.server) {
+      throw new Error('No Server');
+    }
+    const res = await this.workspaceServerService.server.gql({
+      query: getPageAccessListQuery,
+      variables: { workspaceId, docId },
+      context: { signal },
+    });
+    const doc = res.workspace.doc;
+    if (!doc) {
+      throw new Error(`Doc ${docId} is not readable`);
+    }
+    return doc.pageAccessList;
   }
 
   async grantDocUserRoles(input: GrantDocUserRolesInput) {

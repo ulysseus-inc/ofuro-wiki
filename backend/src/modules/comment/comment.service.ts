@@ -14,6 +14,16 @@ import {
   CommentChangeAction,
 } from './comment.model';
 import { PaginationInput } from '../user/user.model';
+import type { DocAction } from '../permission/doc-role';
+
+/** 読めないときの一覧（件数も 0。存在を伝えない・#312） */
+function emptyPage() {
+  return {
+    totalCount: 0,
+    edges: [],
+    pageInfo: { hasNextPage: false, hasPreviousPage: false },
+  };
+}
 
 function mapUser(user: { id: string; name: string | null; avatarUrl: string | null }) {
   return { id: user.id, name: user.name ?? '', avatarUrl: user.avatarUrl ?? undefined };
@@ -62,8 +72,13 @@ export class CommentService {
   async listComments(
     workspaceId: string,
     docId: string,
-    pagination?: PaginationInput,
+    pagination: PaginationInput | undefined,
+    userId: string,
   ): Promise<PaginatedCommentObjectType> {
+    // #312: 読めないページのコメントは出さない。件数も 0（存在を伝えない）
+    if (!(await this.can(workspaceId, docId, userId, 'Doc_Comments_Read'))) {
+      return emptyPage();
+    }
     const first = pagination?.first ?? 50;
     const after = pagination?.after;
 
@@ -102,8 +117,12 @@ export class CommentService {
   async listCommentChanges(
     workspaceId: string,
     docId: string,
-    pagination?: PaginationInput,
+    pagination: PaginationInput | undefined,
+    userId: string,
   ): Promise<PaginatedCommentChangeObjectType> {
+    if (!(await this.can(workspaceId, docId, userId, 'Doc_Comments_Read'))) {
+      return emptyPage();
+    }
     const first = pagination?.first ?? 50;
     const after = pagination?.after;
 
@@ -176,12 +195,19 @@ export class CommentService {
   async updateComment(userId: string, input: CommentUpdateInput): Promise<boolean> {
     const comment = await this.prisma.comment.findUnique({
       where: { id: input.id },
-      select: { userId: true },
+      select: { userId: true, workspaceId: true, docId: true },
     });
     if (!comment) throw new NotFoundException('Comment not found');
     if (comment.userId !== userId) {
       throw new ForbiddenException('Only the author can update this comment');
     }
+    // #312: 外された人は、前に書いたものも直せない
+    await this.require(
+      comment.workspaceId,
+      comment.docId,
+      userId,
+      'Doc_Comments_Read',
+    );
 
     await this.prisma.comment.update({
       where: { id: input.id },
@@ -193,17 +219,17 @@ export class CommentService {
   async deleteComment(userId: string, id: string): Promise<boolean> {
     const comment = await this.prisma.comment.findUnique({
       where: { id },
-      select: { userId: true, workspaceId: true },
+      select: { userId: true, workspaceId: true, docId: true },
     });
     if (!comment) throw new NotFoundException('Comment not found');
 
-    // Owner can delete own comment; admin/owner can delete any
-    if (comment.userId !== userId) {
-      const role = await this.permissionService.getWorkspaceRole(comment.workspaceId, userId);
-      if (!role || (role !== 'owner' && role !== 'admin')) {
-        throw new ForbiddenException('No permission to delete this comment');
-      }
-    }
+    // #312: 自分のものは読めるうちだけ。他人のものは Doc_Comments_Delete（管理する層）
+    await this.require(
+      comment.workspaceId,
+      comment.docId,
+      userId,
+      comment.userId === userId ? 'Doc_Comments_Read' : 'Doc_Comments_Delete',
+    );
 
     await this.prisma.comment.delete({ where: { id } });
     return true;
@@ -212,15 +238,17 @@ export class CommentService {
   async resolveComment(userId: string, input: CommentResolveInput): Promise<boolean> {
     const comment = await this.prisma.comment.findUnique({
       where: { id: input.id },
-      select: { workspaceId: true },
+      select: { workspaceId: true, docId: true },
     });
     if (!comment) throw new NotFoundException('Comment not found');
 
-    // Writer permission needed
-    const role = await this.permissionService.getWorkspaceRole(comment.workspaceId, userId);
-    if (!role || role === 'reader') {
-      throw new ForbiddenException('No permission to resolve comments');
-    }
+    // #312: ページの権限で決める
+    await this.require(
+      comment.workspaceId,
+      comment.docId,
+      userId,
+      'Doc_Comments_Resolve',
+    );
 
     await this.prisma.comment.update({
       where: { id: input.id },
@@ -239,12 +267,13 @@ export class CommentService {
     });
     if (!comment) throw new NotFoundException('Comment not found');
 
-    // Writer permission needed
-    const role = await this.permissionService.getWorkspaceRole(comment.workspaceId, userId);
-    if (!role || role === 'reader') {
-      throw new ForbiddenException('No permission to reply to comments');
-    }
-    await this.assertReadable(comment.workspaceId, comment.docId, userId);
+    // #312: ページの権限で決める
+    await this.require(
+      comment.workspaceId,
+      comment.docId,
+      userId,
+      'Doc_Comments_Create',
+    );
 
     const reply = await this.prisma.reply.create({
       data: {
@@ -263,12 +292,22 @@ export class CommentService {
   async updateReply(userId: string, input: ReplyUpdateInput): Promise<boolean> {
     const reply = await this.prisma.reply.findUnique({
       where: { id: input.id },
-      select: { userId: true },
+      select: {
+        userId: true,
+        comment: { select: { workspaceId: true, docId: true } },
+      },
     });
     if (!reply) throw new NotFoundException('Reply not found');
     if (reply.userId !== userId) {
       throw new ForbiddenException('Only the author can update this reply');
     }
+    // #312: 外された人は、前に書いたものも直せない
+    await this.require(
+      reply.comment.workspaceId,
+      reply.comment.docId,
+      userId,
+      'Doc_Comments_Read',
+    );
 
     await this.prisma.reply.update({
       where: { id: input.id },
@@ -280,19 +319,20 @@ export class CommentService {
   async deleteReply(userId: string, id: string): Promise<boolean> {
     const reply = await this.prisma.reply.findUnique({
       where: { id },
-      select: { userId: true, comment: { select: { workspaceId: true } } },
+      select: {
+        userId: true,
+        comment: { select: { workspaceId: true, docId: true } },
+      },
     });
     if (!reply) throw new NotFoundException('Reply not found');
 
-    if (reply.userId !== userId) {
-      const role = await this.permissionService.getWorkspaceRole(
-        reply.comment.workspaceId,
-        userId,
-      );
-      if (!role || (role !== 'owner' && role !== 'admin')) {
-        throw new ForbiddenException('No permission to delete this reply');
-      }
-    }
+    // #312: 自分のものは読めるうちだけ。他人のものは Doc_Comments_Delete（管理する層）
+    await this.require(
+      reply.comment.workspaceId,
+      reply.comment.docId,
+      userId,
+      reply.userId === userId ? 'Doc_Comments_Read' : 'Doc_Comments_Delete',
+    );
 
     await this.prisma.reply.delete({ where: { id } });
     return true;
@@ -308,13 +348,36 @@ export class CommentService {
 
   // ───────────────────────────── #223: メンション（docs/mention-notification.md）
 
-  /** コメント（添付を含む）を書けるか。member 以上で、ページを読めること */
+  /** コメント（添付を含む）を書けるか。#312: ページの Doc_Comments_Create で決める */
   async assertCanComment(workspaceId: string, docId: string, userId: string) {
-    const role = await this.permissionService.getWorkspaceRole(workspaceId, userId);
-    if (!role || role === 'reader') {
-      throw new ForbiddenException('No permission to create comments');
+    await this.require(workspaceId, docId, userId, 'Doc_Comments_Create');
+  }
+
+  /**
+   * #312: ページの権限でコメントの操作を決める（docs/doc-permission.md 6.1）。
+   *
+   * ⚠️ ワークスペースの役割で判定しないこと。絞ったページのコメントが漏れる。
+   * 判定は PermissionService だけに委ねる（ワークスペースに居ない人は can が断る）。
+   */
+  private can(
+    workspaceId: string,
+    docId: string,
+    userId: string,
+    action: DocAction,
+  ) {
+    return this.permissionService.can(workspaceId, docId, userId, action);
+  }
+
+  private async require(
+    workspaceId: string,
+    docId: string,
+    userId: string,
+    action: DocAction,
+  ): Promise<void> {
+    if (await this.can(workspaceId, docId, userId, action)) {
+      return;
     }
-    await this.assertReadable(workspaceId, docId, userId);
+    throw new ForbiddenException('No permission for comments on this doc');
   }
 
   /** 送る人の条件。満たさなければ拒否する */

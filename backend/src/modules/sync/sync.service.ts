@@ -20,6 +20,7 @@ export class SyncService {
     private contentRevision: DocContentRevisionService,
   ) {}
 
+  /** ⚠️ 権限は見ない。呼ぶ側が `Doc_Read` を確かめる（読めないなら `loadEmptyDoc`。#314） */
   async loadDoc(
     workspaceId: string,
     docId: string,
@@ -50,17 +51,25 @@ export class SyncService {
       allUpdates.push(new Uint8Array(u.blob));
     }
 
-    let fullUpdate: Uint8Array;
     if (allUpdates.length === 0) {
-      // New doc — empty state
-      const { encodeStateAsUpdate } = await import('yjs');
-      const { Doc } = await import('yjs');
-      const doc = new Doc();
-      fullUpdate = encodeStateAsUpdate(doc);
-    } else {
-      fullUpdate = mergeUpdates(allUpdates);
+      return this.loadEmptyDoc(clientStateVector);
     }
 
+    return this.toLoadResult(mergeUpdates(allUpdates), clientStateVector);
+  }
+
+  /**
+   * 保存済みデータが無いページの応答（新規作成前と同じ）。
+   *
+   * #314: 権限の無いページにもこれを返す。拒否を返すと、ID を試すだけで
+   * ページがあるかどうかが分かる（docs/doc-permission.md 6.1）。
+   */
+  async loadEmptyDoc(clientStateVector?: Uint8Array) {
+    const { encodeStateAsUpdate, Doc } = await import('yjs');
+    return this.toLoadResult(encodeStateAsUpdate(new Doc()), clientStateVector);
+  }
+
+  private toLoadResult(fullUpdate: Uint8Array, clientStateVector?: Uint8Array) {
     const stateVector = encodeStateVector(fullUpdate);
 
     let missing: Uint8Array;

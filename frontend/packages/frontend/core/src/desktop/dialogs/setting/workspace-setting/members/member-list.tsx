@@ -282,8 +282,9 @@ const getMemberStatus = (member: Member, isShared: boolean): I18nString => {
             : 'com.ofuro.workspace.role.owner';
         case Permission.Admin:
           return 'com.ofuro.workspace.role.admin';
+        // v0.3.1 #315: 使う層の 2 つは、どちらもメンバー（docs/permission-matrix.md 0.1）
         case Permission.Write:
-          return 'Member';
+          return 'com.ofuro.workspace.role.member';
         case Permission.Read:
           return 'com.ofuro.workspace.role.reader';
         default:

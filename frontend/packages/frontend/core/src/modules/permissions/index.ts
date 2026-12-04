@@ -2,6 +2,7 @@ export type { Member } from './entities/members';
 export {
   DocGrantedUsersService,
   type GrantedUser,
+  type PageAccess,
 } from './services/doc-granted-users';
 export { GuardService } from './services/guard';
 export { MemberSearchService } from './services/member-search';
@@ -15,7 +16,8 @@ export {
 import { type Framework } from '@toeverything/infra';
 
 import { WorkspaceServerService } from '../cloud';
-import { DocScope, DocService } from '../doc';
+import { DocCreateMiddleware, DocScope, DocService } from '../doc';
+import { WorkspaceDialogService } from '../dialogs';
 import {
   WorkspaceLocalState,
   WorkspaceScope,
@@ -24,6 +26,7 @@ import {
 } from '../workspace';
 import { WorkspaceMembers } from './entities/members';
 import { WorkspacePermission } from './entities/permission';
+import { PageOnlyDocCreateMiddleware } from './impls/page-only-create-middleware';
 import { DocGrantedUsersService } from './services/doc-granted-users';
 import { GuardService } from './services/guard';
 import { MemberSearchService } from './services/member-search';
@@ -58,7 +61,12 @@ export function configurePermissionsModule(framework: Framework) {
       WorkspaceService,
       WorkspacePermissionService,
     ])
-    .store(GuardStore, [WorkspaceService, WorkspaceServerService]);
+    .store(GuardStore, [WorkspaceService, WorkspaceServerService])
+    // v0.3.1 #315: ページを作れない人の作成を止める
+    .impl(DocCreateMiddleware('page-only'), PageOnlyDocCreateMiddleware, [
+      GuardService,
+      WorkspaceDialogService,
+    ]);
 
   framework
     .scope(WorkspaceScope)

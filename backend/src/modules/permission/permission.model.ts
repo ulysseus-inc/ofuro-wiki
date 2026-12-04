@@ -1,6 +1,6 @@
 import { Field, InputType, Int, ObjectType, registerEnumType } from '@nestjs/graphql';
 import { ArrayNotEmpty, IsArray, IsEnum, IsString } from 'class-validator';
-import { DOC_ROLES, type DocRole } from './doc-role';
+import { AccessReason, DOC_ROLES, type DocRole } from './doc-role';
 
 /**
  * #97: ドキュメントの権限を操作する GraphQL の型
@@ -23,6 +23,11 @@ export const DocRoleEnum = Object.fromEntries(
 registerEnumType(DocRoleEnum, {
   name: 'DocRole',
   description: 'ドキュメント単位のロール（docs/doc-permission.md 5章）',
+});
+
+registerEnumType(AccessReason, {
+  name: 'PageAccessReason',
+  description: 'ページの権限が何で決まったか（docs/doc-sharing.md 7 章）',
 });
 
 @InputType()
@@ -153,4 +158,18 @@ export class PaginatedGrantedDocUserType {
 
   @Field(() => GrantedDocUserPageInfo)
   pageInfo: GrantedDocUserPageInfo;
+}
+
+// ───────────────────────────── ページを開ける人の一覧（v0.3.1 #346）
+
+@ObjectType('PageAccess')
+export class PageAccessType {
+  @Field(() => DocRoleEnum)
+  role: DocRole;
+
+  @Field(() => AccessReason)
+  reason: AccessReason;
+
+  @Field(() => GrantedUserInfoType)
+  user: GrantedUserInfoType;
 }

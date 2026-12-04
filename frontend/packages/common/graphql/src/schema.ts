@@ -358,6 +358,7 @@ export interface DocType {
   id: Scalars['String']['output'];
   lastUpdaterId: Maybe<Scalars['String']['output']>;
   mode: Scalars['String']['output'];
+  pageAccessList: Array<PageAccess>;
   permissions: Maybe<DocPermissionsType>;
   public: Scalars['Boolean']['output'];
   summary: Maybe<Scalars['String']['output']>;
@@ -900,6 +901,21 @@ export interface OidcTestResultType {
   message: Scalars['String']['output'];
   ok: Scalars['Boolean']['output'];
   tokenEndpoint: Maybe<Scalars['String']['output']>;
+}
+
+export interface PageAccess {
+  __typename?: 'PageAccess';
+  reason: PageAccessReason;
+  role: DocRole;
+  user: DocGrantedUserInfo;
+}
+
+/** ページの権限が何で決まったか（docs/doc-sharing.md 7 章） */
+export enum PageAccessReason {
+  Admin = 'Admin',
+  General = 'General',
+  Individual = 'Individual',
+  ReaderLimit = 'ReaderLimit',
 }
 
 export interface PageInfo {
@@ -2524,6 +2540,33 @@ export type OauthProvidersQuery = {
   };
 };
 
+export type GetPageAccessListQueryVariables = Exact<{
+  docId: Scalars['String']['input'];
+  workspaceId: Scalars['String']['input'];
+}>;
+
+export type GetPageAccessListQuery = {
+  __typename?: 'Query';
+  workspace: {
+    __typename?: 'WorkspaceType';
+    doc: {
+      __typename?: 'DocType';
+      pageAccessList: Array<{
+        __typename?: 'PageAccess';
+        role: DocRole;
+        reason: PageAccessReason;
+        user: {
+          __typename?: 'DocGrantedUserInfo';
+          id: string;
+          name: string | null;
+          email: string | null;
+          avatarUrl: string | null;
+        };
+      }>;
+    } | null;
+  };
+};
+
 export type GetPageGrantedUsersListQueryVariables = Exact<{
   pagination: PaginationInput;
   docId: Scalars['String']['input'];
@@ -3414,6 +3457,11 @@ export type Queries =
       name: 'oauthProvidersQuery';
       variables: OauthProvidersQueryVariables;
       response: OauthProvidersQuery;
+    }
+  | {
+      name: 'getPageAccessListQuery';
+      variables: GetPageAccessListQueryVariables;
+      response: GetPageAccessListQuery;
     }
   | {
       name: 'getPageGrantedUsersListQuery';

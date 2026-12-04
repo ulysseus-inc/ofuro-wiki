@@ -153,6 +153,78 @@ export function toMemberDocRole(value: string | null | undefined): DocRole {
 }
 
 /**
+ * v0.3.1 #315: 使う層（member / reader）の人に当てるロール（docs/permission-matrix.md 3 章）。
+ *
+ * 共有の設定を変えられるのは管理する層だけ。使う層に既に付いた `Manager` は
+ * `Editor` として扱う（データは書き換えない）。
+ */
+export function toUseLayerRole(role: DocRole): DocRole {
+  return role === 'Manager' ? 'Editor' : role;
+}
+
+/**
+ * v0.3.1 #315: reader に一般アクセス（`defaultRole`）を当てたときのロール。
+ *
+ * ⚠️ **一般アクセスでは reader を上げない。** 一般アクセスはほぼ全ページで
+ * `Editor` のため、上げると reader がほぼ全ページで書けてしまう。
+ * 下げる向き（`None`）はそのまま効く。
+ */
+export function capForReader(role: DocRole): DocRole {
+  return roleCan(role, 'Doc_Read') ? 'Reader' : 'None';
+}
+
+/**
+ * v0.3.1 #315: reader に個別の `Editor` を付けたとき、通す操作（ページの中だけ）。
+ *
+ * ⚠️ **ここに無い操作は断る（許可を列挙する）。** ゴミ箱・複製（新しいページ）は
+ * ページの外に出るため入れない（docs/permission-matrix.md 3.2）。
+ */
+const READER_PAGE_ACTIONS: readonly DocAction[] = [
+  'Doc_Read',
+  'Doc_Update',
+  'Doc_Restore',
+  'Doc_Copy',
+  'Doc_Properties_Read',
+  'Doc_Properties_Update',
+  'Doc_Comments_Create',
+  'Doc_Comments_Read',
+  'Doc_Comments_Resolve',
+];
+
+/** ワークスペースの層。reader はページの外の操作を通さない */
+export enum UseLayer {
+  Member = 'member',
+  Reader = 'reader',
+}
+
+/** v0.3.1 #346: 実効ロールが何で決まったか（「メンバーを管理」の理由の表示） */
+export enum AccessReason {
+  /** 管理する層。ページの権限が効かない */
+  Admin = 'admin',
+  /** 一般アクセス（無ければワークスペースの役割） */
+  General = 'general',
+  /** その人だけの設定 */
+  Individual = 'individual',
+  /** reader で、一般アクセスが読み取り専用より強いため、読み取り専用に抑えた（3.1） */
+  ReaderLimit = 'reader-limit',
+}
+
+/** 実効ロールと層から、その操作を行えるか */
+export function layerCan(
+  role: DocRole,
+  layer: UseLayer | null,
+  action: DocAction,
+): boolean {
+  if (!roleCan(role, action)) {
+    return false;
+  }
+  if (layer !== UseLayer.Reader) {
+    return true;
+  }
+  return READER_PAGE_ACTIONS.includes(action);
+}
+
+/**
  * ワークスペースのメンバー経路で「読める」ロール名（小文字）。
  *
  * ⚠️ `External` を含めない（上記と同じ理由）。
@@ -176,11 +248,22 @@ export const MEMBER_READABLE_ROLE_NAMES: string[] = DOC_ROLES.filter(
  * | `Commenter` | 画面に選択肢が無く、保存されると**ロール名が空欄**になる |
  */
 export const DOC_DEFAULT_ROLES = [
-  'Manager',
+  // v0.3.1 #315: Manager は保存しない（共有の設定を変えるのは管理する層だけ）
   'Editor',
   'Reader',
   'None',
 ] as const satisfies readonly DocRole[];
+
+/**
+ * v0.3.1 #315: ページの「共有する」で人に配れるロール（docs/permission-matrix.md 3 章）。
+ *
+ * ⚠️ `Manager` は配らない。配ると、その人がさらに別の人へ見せられ、広がりを追えない。
+ */
+const PAGE_GRANT_ROLES: readonly DocRole[] = ['Editor', 'Reader', 'None'];
+
+export function isPageGrantRole(role: DocRole): boolean {
+  return PAGE_GRANT_ROLES.includes(role);
+}
 
 export function isDocDefaultRole(role: DocRole): boolean {
   return (DOC_DEFAULT_ROLES as readonly DocRole[]).includes(role);

@@ -4,7 +4,7 @@ Decide who can use the wiki and which pages they can see. Permissions have three
 
 ```
 ① Server     … can they sign in (do they have an account)? Are they a system admin (including root)?
-   └ ② Workspace … are they invited, and with what role (workspace admin, member, reader)?
+   └ ② Workspace … are they invited, and with what role (workspace admin, member (can edit), member (read only))?
         └ ③ Page      … narrow down who can see or write each page
 ```
 
@@ -62,17 +62,25 @@ Anyone holding an invitation URL for someone without an account can create an ac
 
 ## 3. Decide roles
 
-Roles inside a shared workspace and what they can do. How each is decided differs.
+Roles inside a shared workspace fall into two groups: **people who manage** and **people who use**.
+
+```
+Manage  root > system admin > workspace admin
+        … can open every page regardless of page permissions. Only they can change a page's sharing
+Use     member (can edit) / member (read only)
+        … can be switched page by page between write, read, and hidden (4.)
+```
 
 | Role | How it is decided | Applies to | What they can do |
 |---|---|---|---|
 | root (owner) | `ROOT_EMAIL` in `.env` (one person) | **Every** shared workspace (no invitation needed) | Everything. root always owns every shared workspace (ownership cannot be transferred) |
 | System admin | Turned on in **Settings** → **User Management** | **Every** shared workspace (no invitation needed) | Same as root. Only system admins choose or remove workspace admins |
-| Workspace admin | Chosen by a system admin with "︙" after inviting | That workspace only | Workspace settings, inviting people, switching between member and reader, exporting |
-| Member | Invited (the role right after inviting) | That workspace only | Read and write pages |
-| Reader | Switched with "︙" after inviting | That workspace only | Read pages only |
+| Workspace admin | Chosen by a system admin with "︙" after inviting | That workspace only | Workspace settings, inviting people, switching members, page sharing, exporting |
+| Member (can edit) | Invited (the role right after inviting) | That workspace only | Read, write, and create pages |
+| Member (read only) | Switched with "︙" after inviting | That workspace only | Read pages. Can also be allowed to write a single page (4.) |
 
-- Workspace admin, member, and reader are set per workspace. The same person can be a member of the company wiki and a reader of the sales department's wiki
+- The two member roles differ in whether they can write a page that has no page setting, and whether they can create pages, tags, and folders or move pages to trash
+- Workspace admin and member roles are set per workspace. The same person can be a member (can edit) of the company wiki and a member (read only) of the sales department's wiki
 - root and system admins can manage any shared workspace from **Settings** → **Administration** → **Workspaces** → **Open**. They **cannot open other people's private workspaces**, though
 
 Change roles in **Settings** → **Workspace** → **Members** with the "︙" on the person's row.
@@ -81,7 +89,7 @@ Change roles in **Settings** → **Workspace** → **Members** with the "︙" on
 
 | Menu | What it does | Shown to |
 |---|---|---|
-| Change role to reader (read only) | Read only | System admins, workspace admins |
+| Change role to member (read only) | Read only (a page can still let them write) | System admins, workspace admins |
 | Change role to member (can edit) | Allow reading and writing | System admins, workspace admins |
 | Change role to workspace admin | Hand over management of the workspace | System admins |
 | Remove member | Remove from the workspace (the account remains) | System admins, workspace admins |
@@ -90,37 +98,56 @@ Change roles in **Settings** → **Workspace** → **Members** with the "︙" on
 
 For pages that only some people should see, such as HR or management pages, restrict them page by page.
 
-1. Open the page and press **Share** at the top right
-2. Under general access, set **Members in workspace** to **No access**
-3. Type a name in **Invite other members** and pick the people who should see it
-4. Choose the permission on the right (table below), then press **Invite**
+A person who manages (3.) does this.
 
-![General access](../../images/en/access/general-access.png)
+Page permissions are set in one place: **Share** → **Manage members**. This is separate from the workspace role (3.).
 
-| Permission | Read | Write, move to trash | Change this page's sharing |
-|---|:-:|:-:|:-:|
-| Can manage | ✅ | ✅ | ✅ |
-| Can edit | ✅ | ✅ | ❌ |
-| Read only | ✅ | ❌ | ❌ |
-| No access (general access only) | ❌ | ❌ | ❌ |
+1. Open the page and press **Share** → **Manage members** at the top right
+2. Set **Other workspace members** to **No access** (applies to every member without an individual setting)
+3. In the list, choose the permission on the row of each person who should see it (table below). For people not shown, use **Add people**
 
-- "Change this page's sharing" means showing or hiding the page for other people and changing their permissions. **People with Can manage can show the page to still more people**
+![Manage members](../../images/en/access/general-access.png)
+
+| Permission | Read | Write, move to trash |
+|---|:-:|:-:|
+| Can edit | ✅ | ✅ |
+| Read only | ✅ | ❌ |
+| No access | ❌ | ❌ |
+
+The list shows everyone in the workspace, with their permission on this page and the reason.
+
+| Shown | Meaning |
+|---|---|
+| Admin: can always open | A person who manages (3.). Cannot be removed |
+| … (individual) | A setting for that person only. It wins over "other members" |
+| … (same as others) | No individual setting; follows **Other workspace members** |
+| Read only (member, read only) | A member (read only). Setting others to **Can edit** still lets them only read |
+
 - For people with no access, the page never appears in lists or search results
+- To remove just one person, choose **No access** on their row. To undo, choose **Use general access**
+- Only people who manage (3.) can change page permissions. When a member presses **Share**, only the copy-link button is shown
 
 ![Picking people](../../images/en/access/share-invite.png)
 
-When you pick someone, the permission starts as **Can edit**. To let them only read, change it to **Read only** before inviting.
-With **Can manage**, they can show the page to still more people.
+When you pick someone with **Add people**, the permission starts as **Can edit**. To let them only read, change it to **Read only** before adding.
 
-::: warning Images, attachments, and comments cannot be restricted
-Images and attachments on a page, and comments, are not covered by page restrictions. Anyone in the workspace can see them.
+### Letting a member (read only) write one page
+
+In **Manage members**, choose **Can edit** on a member (read only)'s row to let them write that page only.
+
+- They can work **inside that page only** (write the body and title, restore a version)
+- They cannot move it to trash, create new pages, create new tags, or change folders. Trying to create a new page shows "This action is not allowed with page-level edit permission"
+- Setting **Other workspace members** to **Can edit** does not let members (read only) write. Pick each person who should write
+
+::: warning Images and attachments cannot be restricted
+Images and attachments on a page are not covered by page restrictions (comments follow the page's permission). Anyone in the workspace can see them.
 If the same group always needs access, creating a shared workspace just for them is more reliable.
 :::
 
 When someone without permission opens the page URL directly, they are told they have no access or the content was not found. They cannot tell whether the page exists.
 
-::: info System admins and workspace admins can see it
-In shared workspaces, system admins and workspace admins can open pages regardless of page permissions, so that the people who manage a workspace are never locked out.
+::: info People who manage cannot be removed
+In shared workspaces, root, system admins, and workspace admins can open pages regardless of page permissions, so that the people who manage a workspace are never locked out. Choosing **No access** for them has no effect.
 :::
 
 ## 5. Forgotten password or lost device

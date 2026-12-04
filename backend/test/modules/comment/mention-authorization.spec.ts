@@ -81,6 +81,10 @@ describe('メンションの認可（#223）', () => {
       canRead: jest.fn(async (_ws: string, _doc: string, userId: string) =>
         READABLE.has(userId),
       ),
+      // #312: コメントの操作はページの権限で決める。読める人はコメントも書ける（編集可能）とする
+      can: jest.fn(async (_ws: string, _doc: string, userId: string) =>
+        READABLE.has(userId),
+      ),
     };
 
     mockNotification = {

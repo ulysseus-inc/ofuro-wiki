@@ -4,10 +4,16 @@ import { systemAdminBypasses } from '../../common/workspace-kind';
 import {
   type DocAction,
   type DocRole,
+  DOC_ACTIONS,
   DOC_ROLES,
+  capForReader,
   fromWorkspaceRole,
+  layerCan,
   roleCan,
   toMemberDocRole,
+  toUseLayerRole,
+  UseLayer,
+  AccessReason,
   MEMBER_READABLE_ROLE_NAMES,
 } from './doc-role';
 
@@ -122,9 +128,25 @@ export class PermissionService {
     docId: string,
     userId: string,
   ): Promise<DocRole | null> {
+    return (await this.evaluate(workspaceId, docId, userId))?.role ?? null;
+  }
+
+  /**
+   * 実効ロールと、使う層ならその層（管理する層は `null`）。
+   *
+   * 層を返すのは、reader に個別の Editor を付けたとき、ページの外の操作を
+   * 断るため（v0.3.1 #315・docs/permission-matrix.md 3.2）。
+   */
+  private async evaluate(
+    workspaceId: string,
+    docId: string,
+    userId: string,
+  ): Promise<Decision | null> {
     // ① バイパス。運用上の最終手段（復旧・調査）
     // #297: 共有だけ。プライベートは本人だけの場（docs/workspace-model.md 3.3・12.2）
-    if (await this.adminBypasses(workspaceId, userId)) return 'Owner';
+    if (await this.adminBypasses(workspaceId, userId)) {
+      return { role: 'Owner', layer: null, reason: AccessReason.Admin };
+    }
 
     // ⓪ ⚠️ 前提。ワークスペースに居ないなら、doc に設定があっても通さない。
     // ここを省くと「doc の設定が置換する」の素直な実装で外部の人が入れてしまう。
@@ -141,7 +163,10 @@ export class PermissionService {
     // 隠す相手は「同じワークスペースの一般の利用者」であって、
     // そのワークスペースの管理者ではない。管理者はバックアップからも
     // DB からも読めるため、ここで隠しても境界にならない。
-    if (workspaceRole === 'Owner') return 'Owner';
+    // （判定は decideForMember。ページの設定を引く前に返し、問い合わせを省く）
+    if (workspaceRole === 'Owner') {
+      return decideForMember(workspaceRole, null, null);
+    }
 
     // ② ドキュメントの設定（1つの層として扱う）
     const [docPerm, meta] = await Promise.all([
@@ -154,12 +179,66 @@ export class PermissionService {
         select: { defaultRole: true },
       }),
     ]);
+    return decideForMember(workspaceRole, docPerm?.role, meta?.defaultRole);
+  }
 
-    // 利用者個別 > ドキュメント既定。どちらも無ければワークスペースのロール。
-    // ⚠️ toMemberDocRole は External を通さない。混ぜると⓪の抜け道になる
-    if (docPerm) return toMemberDocRole(docPerm.role);
-    if (meta?.defaultRole) return toMemberDocRole(meta.defaultRole);
-    return workspaceRole;
+  /**
+   * v0.3.1 #346: このページについて、ワークスペースの全員の実効ロールと理由
+   * （docs/doc-sharing.md 7 章「メンバーを管理」）。
+   *
+   * ⚠️ **1 人ずつの判定（`evaluate`）と同じ関数（`decideForMember`）で決める。**
+   * 別に書くと、画面では開けると出ているのに開けない人が生まれる。
+   * 呼ぶ側で `Doc_Users_Manage` を確かめること（誰が開けるかは運用の情報）。
+   */
+  async listPageAccess(
+    workspaceId: string,
+    docId: string,
+  ): Promise<{ userId: string; role: DocRole; reason: AccessReason }[]> {
+    const [members, perms, meta, workspace] = await Promise.all([
+      this.prisma.workspaceMember.findMany({
+        where: { workspaceId },
+        select: {
+          userId: true,
+          role: true,
+          user: { select: { isAdmin: true } },
+        },
+      }),
+      this.prisma.docPermission.findMany({
+        where: { workspaceId, docId },
+        select: { userId: true, role: true },
+      }),
+      this.prisma.docMeta.findUnique({
+        where: { workspaceId_docId: { workspaceId, docId } },
+        select: { defaultRole: true },
+      }),
+      this.prisma.workspace.findUnique({
+        where: { id: workspaceId },
+        select: { kind: true },
+      }),
+    ]);
+    const permOf = new Map(perms.map((p) => [p.userId, p.role]));
+
+    return members.flatMap((m) => {
+      // ① バイパス（共有のシステム管理者）。evaluate と同じ
+      if (systemAdminBypasses(m.user?.isAdmin === true, workspace?.kind)) {
+        return [
+          {
+            userId: m.userId,
+            role: 'Owner' as DocRole,
+            reason: AccessReason.Admin,
+          },
+        ];
+      }
+      const decided = decideForMember(
+        fromWorkspaceRole(m.role),
+        permOf.get(m.userId),
+        meta?.defaultRole,
+      );
+      if (decided === null) {
+        return [];
+      }
+      return [{ userId: m.userId, role: decided.role, reason: decided.reason }];
+    });
   }
 
   // ───────────────────────────── 1件の可否
@@ -171,9 +250,26 @@ export class PermissionService {
     userId: string,
     action: DocAction,
   ): Promise<boolean> {
-    const role = await this.getDocRole(workspaceId, docId, userId);
-    if (role === null) return false;
-    return roleCan(role, action);
+    const result = await this.evaluate(workspaceId, docId, userId);
+    if (result === null) return false;
+    return layerCan(result.role, result.layer, action);
+  }
+
+  /**
+   * 画面に渡す、操作ごとの可否。読めなければ `null`（「無い」と同じに扱う）。
+   *
+   * ⚠️ 画面はこの値でボタンを出し分ける。`can` と同じ判定から作ること。
+   */
+  async docPermissions(
+    workspaceId: string,
+    docId: string,
+    userId: string,
+  ): Promise<Record<DocAction, boolean> | null> {
+    const result = await this.evaluate(workspaceId, docId, userId);
+    if (result === null || !roleCan(result.role, 'Doc_Read')) return null;
+    return Object.fromEntries(
+      DOC_ACTIONS.map((a) => [a, layerCan(result.role, result.layer, a)]),
+    ) as Record<DocAction, boolean>;
   }
 
   canRead(workspaceId: string, docId: string, userId: string) {
@@ -347,3 +443,60 @@ const ALLOW_ALL: DocFilter = { sql: 'true', join: '', params: [] };
 /** 1件も読めない（ワークスペースの非メンバー）。 */
 const DENY_ALL: DocFilter = { sql: 'false', join: '', params: [] };
 
+/** 実効ロール・層・理由（`PermissionService.evaluate` の結果） */
+interface Decision {
+  role: DocRole;
+  /** 使う層ならその層。管理する層は `null` */
+  layer: UseLayer | null;
+  reason: AccessReason;
+}
+
+/**
+ * ワークスペースのメンバーについて、ページの実効ロールを決める（docs/permission-matrix.md 3.1）。
+ * バイパス（①）は呼ぶ側で済ませておく。
+ *
+ * ⚠️ **1 人ずつの判定と一覧で、この関数だけを使う。** 書き分けると食い違う。
+ */
+function decideForMember(
+  workspaceRole: DocRole | null,
+  docPerm: string | null | undefined,
+  defaultRole: string | null | undefined,
+): Decision | null {
+  // ⓪ ワークスペースに居ないなら、doc に設定があっても通さない
+  if (workspaceRole === null) return null;
+
+  // ⚠️ **ワークスペースの管理者（owner / admin）は締め出さない。**
+  // doc の設定を管理者にも適用すると、既定ロールを None にした本人が
+  // 自分のワークスペースの文書から締め出される（E2E で検出）
+  if (workspaceRole === 'Owner') {
+    return { role: 'Owner', layer: null, reason: AccessReason.Admin };
+  }
+
+  const layer = workspaceRole === 'Reader' ? UseLayer.Reader : UseLayer.Member;
+
+  // 利用者個別 > ドキュメント既定。どちらも無ければワークスペースのロール。
+  // ⚠️ toMemberDocRole は External を通さない。混ぜると⓪の抜け道になる
+  // v0.3.1 #315: 使う層の Manager は Editor。reader は一般アクセスで上げない
+  // ⚠️ 行があれば（role が空でも）個別の設定。空は None に倒す（安全側）
+  if (docPerm !== null && docPerm !== undefined) {
+    return {
+      role: toUseLayerRole(toMemberDocRole(docPerm)),
+      layer,
+      reason: AccessReason.Individual,
+    };
+  }
+  if (defaultRole) {
+    const role = toUseLayerRole(toMemberDocRole(defaultRole));
+    if (layer !== UseLayer.Reader) {
+      return { role, layer, reason: AccessReason.General };
+    }
+    // 抑えたときは理由を分ける（「その他と同じ」と出すと事実と違う）
+    const capped = capForReader(role);
+    return {
+      role: capped,
+      layer,
+      reason: capped === role ? AccessReason.General : AccessReason.ReaderLimit,
+    };
+  }
+  return { role: workspaceRole, layer, reason: AccessReason.General };
+}

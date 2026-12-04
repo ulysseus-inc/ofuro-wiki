@@ -16,7 +16,7 @@
 | root（共有）／持ち主（プライベート） | `Owner` | `owner` |
 | ワークスペース管理者 | `Admin` | `admin` |
 | メンバー（編集可能） | `Write` | `member` |
-| 閲覧者 | `Read` | `reader` |
+| メンバー（読み取り専用）（v0.3.0 までは「閲覧者」。#315） | `Read` | `reader` |
 
 ⚠️ **バックエンドの `Permission` はこの4つだけ。** フロントの手書きの `schema.ts`（AFFiNE 由来）には
 `Collaborator` と `External` もあるが、**送ると GraphQL の検証で必ず拒否される**

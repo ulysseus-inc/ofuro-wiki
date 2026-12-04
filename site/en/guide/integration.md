@@ -109,7 +109,7 @@ Its edits appear right away in open browsers. Who edited is recorded in the audi
    - Create **one per person** (for example `taro+ai@example.com`). You can tell whose AI edited, and stop only that person's AI
    - **Set a password.** The AI signs in with a password. Even if you use SSO, create the AI account separately with a password (accounts created by SSO have no password, so the AI cannot sign in with them)
    - Do not make it an administrator
-2. Invite it to a workspace and choose its role: member to let it write, reader to let it only read. Pages it should not touch can be [restricted page by page](./users-and-access.md#_4-restrict-who-can-see-a-page)
+2. Invite it to a workspace and choose its role: member (can edit) to let it write, member (read only) to let it only read. Pages it should not touch can be [restricted page by page](./users-and-access.md#_4-restrict-who-can-see-a-page)
 
 To stop an AI, change that account's password or delete it.
 

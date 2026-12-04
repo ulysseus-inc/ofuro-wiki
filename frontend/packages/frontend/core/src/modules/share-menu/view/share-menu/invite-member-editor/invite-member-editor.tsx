@@ -15,7 +15,11 @@ import {
   MemberSearchService,
 } from '@ofuro/core/modules/permissions';
 import { UserFriendlyError } from '@ofuro/error';
-import { DocRole, WorkspaceMemberStatus } from '@ofuro/graphql';
+import {
+  DocRole,
+  PageAccessReason,
+  WorkspaceMemberStatus,
+} from '@ofuro/graphql';
 import { useI18n } from '@ofuro/i18n';
 import { track } from '@ofuro/track';
 import { ArrowLeftBigIcon } from '@blocksuite/icons/rc';
@@ -40,12 +44,12 @@ import { SelectedMemberItem } from './selected-member-item';
 
 const getRoleName = (role: DocRole, t: ReturnType<typeof useI18n>) => {
   switch (role) {
-    case DocRole.Manager:
-      return t['com.affine.share-menu.option.permission.can-manage']();
     case DocRole.Editor:
       return t['com.affine.share-menu.option.permission.can-edit']();
     case DocRole.Reader:
       return t['com.affine.share-menu.option.permission.can-read']();
+    case DocRole.None:
+      return t['com.affine.share-menu.option.permission.no-access']();
     default:
       return '';
   }
@@ -112,7 +116,8 @@ export const InviteMemberEditor = ({
       onClickCancel();
 
       notify.success({
-        title: t['Invitation sent'](),
+        // v0.3.1 #346: 招待は送らない（このページの権限を付けるだけ）
+        title: t['com.affine.share-menu.member-management.update-success'](),
       });
     } catch (error) {
       const err = UserFriendlyError.fromAny(error);
@@ -166,8 +171,27 @@ export const InviteMemberEditor = ({
     });
   }, [workspaceDialogService]);
 
+  // v0.3.1 #346: 管理する層の人は外せない・付けられない。判定はサーバーの一覧の理由を使う
+  const pageAccess = useLiveData(docGrantedUsersService.pageAccess$);
+  useEffect(() => {
+    docGrantedUsersService.refreshPageAccess().catch(() => {
+      // 読めなくても追加はできる（サーバーは管理する層に付けても判定を変えない）
+    });
+  }, [docGrantedUsersService]);
+
   const handleClickMember = useCallback(
     (member: Member) => {
+      const isAdmin = pageAccess?.some(
+        row =>
+          row.user.id === member.id && row.reason === PageAccessReason.Admin
+      );
+      if (isAdmin) {
+        notify.warning({
+          title:
+            t['com.affine.share-menu.member-management.admin-cannot-change'](),
+        });
+        return;
+      }
       setSelectedMembers(prev => {
         if (prev.some(m => m.id === member.id)) {
           // if the member is already in the list, just return
@@ -179,7 +203,7 @@ export const InviteMemberEditor = ({
       memberSearchService.search('');
       focusInput();
     },
-    [focusInput, memberSearchService]
+    [focusInput, memberSearchService, pageAccess, t]
   );
 
   const handleRoleChange = useCallback((role: DocRole) => {
@@ -347,8 +371,8 @@ const RoleSelector = ({
     [inviteDocRoleType, t]
   );
 
-  const changeToAdmin = useCallback(
-    () => onRoleChange(DocRole.Manager),
+  const changeToNone = useCallback(
+    () => onRoleChange(DocRole.None),
     [onRoleChange]
   );
   const changeToWrite = useCallback(() => {
@@ -374,12 +398,6 @@ const RoleSelector = ({
         items={
           <>
             <MenuItem
-              onSelect={changeToAdmin}
-              selected={inviteDocRoleType === DocRole.Manager}
-            >
-              {t['com.affine.share-menu.option.permission.can-manage']()}
-            </MenuItem>
-            <MenuItem
               onSelect={changeToWrite}
               selected={inviteDocRoleType === DocRole.Editor}
             >
@@ -396,6 +414,13 @@ const RoleSelector = ({
                 {t['com.affine.share-menu.option.permission.can-read']()}
                 {hittingPaywall ? <PlanTag /> : null}
               </div>
+            </MenuItem>
+            {/* v0.3.1 #346: その人だけ外す */}
+            <MenuItem
+              onSelect={changeToNone}
+              selected={inviteDocRoleType === DocRole.None}
+            >
+              {t['com.affine.share-menu.option.permission.no-access']()}
             </MenuItem>
           </>
         }

@@ -37,6 +37,10 @@ export const WorkspaceSettingStorage = ({
   // #297: 共有はシステム管理者（役割が Owner で返る）・ワークスペース管理者、プライベートは本人だけ
   // （docs/workspace-model.md 12.6）
   const canExport = isShared ? !!(isOwner || isAdmin) : !!isOwner;
+  // #313: 項目は管理者以上にだけ出す。開いたままの画面や直接の遷移でも中身を出さない
+  if (!(isOwner || isAdmin)) {
+    return null;
+  }
   return (
     <>
       <SettingHeader

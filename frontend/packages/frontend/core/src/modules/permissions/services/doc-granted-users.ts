@@ -1,4 +1,8 @@
-import { DocRole, type GetPageGrantedUsersListQuery } from '@ofuro/graphql';
+import {
+  DocRole,
+  type GetPageAccessListQuery,
+  type GetPageGrantedUsersListQuery,
+} from '@ofuro/graphql';
 import {
   catchErrorInto,
   effect,
@@ -21,6 +25,11 @@ export type GrantedUser =
     GetPageGrantedUsersListQuery['workspace']['doc']
   >['grantedUsersList']['edges'][number]['node'];
 
+/** v0.3.1 #346: 「メンバーを管理」の 1 行（その人の権限と理由） */
+export type PageAccess = NonNullable<
+  GetPageAccessListQuery['workspace']['doc']
+>['pageAccessList'][number];
+
 export class DocGrantedUsersService extends Service {
   constructor(
     private readonly store: DocGrantedUsersStore,
@@ -37,6 +46,8 @@ export class DocGrantedUsersService extends Service {
   grantedUserCount$ = new LiveData(0);
   grantedUsers$ = new LiveData<GrantedUser[]>([]);
   isLoading$ = new LiveData(false);
+  /** v0.3.1 #346: 全員の権限と理由。null は読み込み前 */
+  pageAccess$ = new LiveData<PageAccess[] | null>(null);
   error$ = new LiveData<any>(null);
 
   readonly loadMore = effect(
@@ -83,6 +94,20 @@ export class DocGrantedUsersService extends Service {
     this.isLoading$.setValue(false);
     this.error$.setValue(null);
     this.loadMore.reset();
+  }
+
+  /**
+   * v0.3.1 #346: 全員の権限と理由を読み直す。
+   *
+   * 表示はサーバーの判定をそのまま使う（画面で計算し直さない。docs/doc-sharing.md 7 章）。
+   * そのため、権限を変えたあとは手元で書き換えず、読み直す。
+   */
+  async refreshPageAccess() {
+    const rows = await this.store.fetchPageAccessList(
+      this.workspaceService.workspace.id,
+      this.docService.doc.id
+    );
+    this.pageAccess$.setValue(rows);
   }
 
   async grantUsersRole(userIds: string[], role: DocRole) {

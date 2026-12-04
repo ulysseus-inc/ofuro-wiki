@@ -6,58 +6,69 @@ import {
   MenuTrigger,
   notify,
   Tooltip,
-  useConfirmModal,
 } from '@ofuro/component';
-import { useGuard } from '@ofuro/core/components/guard';
 import { useAsyncCallback } from '@ofuro/core/components/hooks/affine-async-hooks';
-import { DocService } from '@ofuro/core/modules/doc';
 import {
   DocGrantedUsersService,
-  type GrantedUser,
-  WorkspacePermissionService,
+  type PageAccess,
 } from '@ofuro/core/modules/permissions';
 import { UserFriendlyError } from '@ofuro/error';
-import { DocRole } from '@ofuro/graphql';
+import { DocRole, PageAccessReason } from '@ofuro/graphql';
 import { useI18n } from '@ofuro/i18n';
-import track from '@ofuro/track';
-import { useLiveData, useService } from '@toeverything/infra';
+import { useService } from '@toeverything/infra';
 import clsx from 'clsx';
-import { useCallback, useMemo } from 'react';
 
-import { PlanTag } from '../plan-tag';
 import * as styles from './member-item.css';
 
-export const MemberItem = ({
-  openPaywallModal,
-  hittingPaywall,
-  grantedUser,
-  canManageUsers,
-}: {
-  grantedUser: GrantedUser;
-  hittingPaywall: boolean;
-  canManageUsers: boolean;
-  openPaywallModal: () => void;
-}) => {
-  const user = grantedUser.user;
-  const disableManage = grantedUser.role === DocRole.Owner || !canManageUsers;
+/** ページで配れる権限（docs/permission-matrix.md 3 章。管理可能は配らない） */
+const PAGE_ROLES = [DocRole.Editor, DocRole.Reader, DocRole.None] as const;
 
-  const role = useMemo(() => {
-    switch (grantedUser.role) {
-      case DocRole.Owner:
-        return 'Owner';
-      case DocRole.Manager:
-        return 'Can manage';
+/** 権限の表示名 */
+function useRoleName() {
+  const t = useI18n();
+  return (role: DocRole) => {
+    switch (role) {
       case DocRole.Editor:
-        return 'Can edit';
+        return t['com.affine.share-menu.option.permission.can-edit']();
       case DocRole.Reader:
-        return 'Can read';
+        return t['com.affine.share-menu.option.permission.can-read']();
+      case DocRole.None:
+        return t['com.affine.share-menu.option.permission.no-access']();
       default:
         return '';
     }
-  }, [grantedUser.role]);
+  };
+}
+
+/** v0.3.1 #346: 「メンバーを管理」の 1 行。権限と理由を出す（docs/doc-sharing.md 7 章） */
+export const MemberItem = ({ access }: { access: PageAccess }) => {
+  const t = useI18n();
+  const roleName = useRoleName();
+  const user = access.user;
+  const isAdmin = access.reason === PageAccessReason.Admin;
+
+  const label = (() => {
+    if (isAdmin) {
+      return t['com.affine.share-menu.member-management.reason.admin']();
+    }
+    const role = roleName(access.role);
+    if (access.reason === PageAccessReason.Individual) {
+      return t['com.affine.share-menu.member-management.reason.individual']({
+        role,
+      });
+    }
+    if (access.reason === PageAccessReason.ReaderLimit) {
+      return t['com.affine.share-menu.member-management.reason.reader-limit']({
+        role,
+      });
+    }
+    return t['com.affine.share-menu.member-management.reason.general']({
+      role,
+    });
+  })();
 
   return (
-    <div className={styles.memberItemStyle}>
+    <div className={styles.memberItemStyle} data-testid="page-access-row">
       <div className={styles.memberContainerStyle}>
         <Avatar
           key={user.id}
@@ -69,47 +80,39 @@ export const MemberItem = ({
           <Tooltip
             content={user.name}
             rootOptions={{ delayDuration: 1000 }}
-            options={{
-              className: styles.tooltipContentStyle,
-            }}
+            options={{ className: styles.tooltipContentStyle }}
           >
             <div className={styles.memberNameStyle}>{user.name}</div>
           </Tooltip>
           <Tooltip
             content={user.email}
             rootOptions={{ delayDuration: 1000 }}
-            options={{
-              className: styles.tooltipContentStyle,
-            }}
+            options={{ className: styles.tooltipContentStyle }}
           >
             <div className={styles.memberEmailStyle}>{user.email}</div>
           </Tooltip>
         </div>
       </div>
-      {disableManage ? (
-        <div className={clsx(styles.memberRoleStyle, 'disable')}>{role}</div>
+      {isAdmin ? (
+        // 管理する層は外せない（ページの権限が効かない）
+        <div
+          className={clsx(styles.memberRoleStyle, 'disable')}
+          data-testid="page-access-label"
+        >
+          {label}
+        </div>
       ) : (
         <Menu
-          items={
-            <Options
-              userId={user.id}
-              memberRole={grantedUser.role}
-              hittingPaywall={hittingPaywall}
-              openPaywallModal={openPaywallModal}
-            />
-          }
-          contentOptions={{
-            align: 'start',
-          }}
+          items={<Options access={access} />}
+          contentOptions={{ align: 'start' }}
         >
           <MenuTrigger
             variant="plain"
             className={styles.menuTriggerStyle}
-            contentStyle={{
-              width: '100%',
-            }}
+            contentStyle={{ width: '100%' }}
+            data-testid="page-access-label"
           >
-            {role}
+            {label}
           </MenuTrigger>
         </Menu>
       )}
@@ -117,160 +120,63 @@ export const MemberItem = ({
   );
 };
 
-const Options = ({
-  openPaywallModal,
-  hittingPaywall,
-  memberRole,
-  userId,
-}: {
-  userId: string;
-  memberRole: DocRole;
-  hittingPaywall: boolean;
-  openPaywallModal: () => void;
-}) => {
+/** 行の操作: 権限を選ぶ（個別の設定になる）・個別の設定をやめる */
+const Options = ({ access }: { access: PageAccess }) => {
   const t = useI18n();
-  const docGrantedUsersService = useService(DocGrantedUsersService);
-  const docService = useService(DocService);
-  const workspacePermissionService = useService(WorkspacePermissionService);
-  const isWorkspaceOwner = useLiveData(
-    workspacePermissionService.permission.isOwner$
-  );
+  const roleName = useRoleName();
+  const service = useService(DocGrantedUsersService);
+  const userId = access.user.id;
+  const individual = access.reason === PageAccessReason.Individual;
 
-  const { openConfirmModal } = useConfirmModal();
-
-  const canTransferOwner =
-    useGuard('Doc_TransferOwner', docService.doc.id) && !!isWorkspaceOwner;
-  const canManageUsers = useGuard('Doc_Users_Manage', docService.doc.id);
-
-  const updateUserRole = useCallback(
-    async (userId: string, role: DocRole) => {
-      track.$.sharePanel.$.modifyUserDocRole({ control: 'Update', role });
-      try {
-        const res = await docGrantedUsersService.updateUserRole(userId, role);
-        if (res) {
-          notify.success({
-            title:
-              t['com.affine.share-menu.member-management.update-success'](),
-          });
-        } else {
-          notify.error({
-            title: t['com.affine.share-menu.member-management.update-fail'](),
-          });
-        }
-      } catch (error) {
-        const err = UserFriendlyError.fromAny(error);
-        notify.error({
-          title: t[`error.${err.name}`](err.data),
-        });
-      }
-    },
-    [docGrantedUsersService, t]
-  );
-
-  const changeToManager = useAsyncCallback(async () => {
-    await updateUserRole(userId, DocRole.Manager);
-  }, [updateUserRole, userId]);
-
-  const changeToEditor = useAsyncCallback(async () => {
-    if (hittingPaywall) {
-      openPaywallModal();
-      return;
-    }
-    await updateUserRole(userId, DocRole.Editor);
-  }, [hittingPaywall, updateUserRole, userId, openPaywallModal]);
-
-  const changeToReader = useAsyncCallback(async () => {
-    if (hittingPaywall) {
-      openPaywallModal();
-      return;
-    }
-    await updateUserRole(userId, DocRole.Reader);
-  }, [hittingPaywall, updateUserRole, userId, openPaywallModal]);
-
-  const changeToOwner = useAsyncCallback(async () => {
-    await updateUserRole(userId, DocRole.Owner);
-  }, [updateUserRole, userId]);
-
-  const openTransferOwnerModal = useCallback(() => {
-    openConfirmModal({
-      title:
-        t[
-          'com.affine.share-menu.member-management.set-as-owner.confirm.title'
-        ](),
-      description:
-        t[
-          'com.affine.share-menu.member-management.set-as-owner.confirm.description'
-        ](),
-      onConfirm: changeToOwner,
-      confirmText: t['Confirm'](),
-      confirmButtonOptions: {
-        variant: 'primary',
-      },
-      cancelText: t['Cancel'](),
-    });
-  }, [changeToOwner, openConfirmModal, t]);
-
-  const removeMember = useAsyncCallback(async () => {
-    track.$.sharePanel.$.modifyUserDocRole({ control: 'Remove' });
+  /** 変えたあとは読み直す（表示はサーバーの判定をそのまま使う） */
+  const apply = async (change: () => Promise<unknown>) => {
     try {
-      await docGrantedUsersService.revokeUsersRole(userId);
-      docGrantedUsersService.loadMore();
+      await change();
+      await service.refreshPageAccess();
+      notify.success({
+        title: t['com.affine.share-menu.member-management.update-success'](),
+      });
     } catch (error) {
       const err = UserFriendlyError.fromAny(error);
-      notify.error({
-        title: t[`error.${err.name}`](err.data),
-      });
+      notify.error({ title: t[`error.${err.name}`](err.data) });
     }
-  }, [docGrantedUsersService, userId, t]);
+  };
 
-  const operationButtonInfo = useMemo(() => {
-    return [
-      {
-        label: t['com.affine.share-menu.option.permission.can-manage'](),
-        onClick: changeToManager,
-        role: DocRole.Manager,
-      },
-      {
-        label: t['com.affine.share-menu.option.permission.can-edit'](),
-        onClick: changeToEditor,
-        role: DocRole.Editor,
-        showPlanTag: hittingPaywall,
-      },
-      {
-        label: t['com.affine.share-menu.option.permission.can-read'](),
-        onClick: changeToReader,
-        role: DocRole.Reader,
-        showPlanTag: hittingPaywall,
-      },
-    ];
-  }, [changeToEditor, changeToManager, changeToReader, hittingPaywall, t]);
+  const select = useAsyncCallback(
+    async (role: DocRole) => {
+      // 個別の設定が無い人は、配る（新しく個別の設定になる）
+      await apply(() =>
+        individual
+          ? service.updateUserRole(userId, role)
+          : service.grantUsersRole([userId], role)
+      );
+    },
+    [individual, service, userId]
+  );
+
+  const reset = useAsyncCallback(async () => {
+    await apply(() => service.revokeUsersRole(userId));
+  }, [service, userId]);
 
   return (
     <>
-      {operationButtonInfo.map(item => (
+      {PAGE_ROLES.map(role => (
         <MenuItem
-          key={item.label}
-          onSelect={item.onClick}
-          selected={memberRole === item.role}
-          disabled={!canManageUsers}
+          key={role}
+          onSelect={() => select(role)}
+          selected={individual && access.role === role}
         >
-          <div className={styles.planTagContainer}>
-            {item.label} {item.showPlanTag ? <PlanTag /> : null}
-          </div>
+          {roleName(role)}
         </MenuItem>
       ))}
-      <MenuItem onSelect={openTransferOwnerModal} disabled={!canTransferOwner}>
-        {t['com.affine.share-menu.member-management.set-as-owner']()}
-      </MenuItem>
-      <MenuSeparator />
-      <MenuItem
-        onSelect={removeMember}
-        type="danger"
-        className={styles.remove}
-        disabled={!canManageUsers}
-      >
-        {t['com.affine.share-menu.member-management.remove']()}
-      </MenuItem>
+      {individual ? (
+        <>
+          <MenuSeparator />
+          <MenuItem onSelect={reset} data-testid="page-access-reset">
+            {t['com.affine.share-menu.member-management.reset-individual']()}
+          </MenuItem>
+        </>
+      ) : null}
     </>
   );
 };

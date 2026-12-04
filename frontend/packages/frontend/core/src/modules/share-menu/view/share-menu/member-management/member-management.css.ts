@@ -50,6 +50,7 @@ export const memberListStyle = style({
   height: '100%',
   minHeight: '206px',
   maxHeight: '394px',
+  overflowY: 'auto',
 });
 
 export const scrollableRootStyle = style({
@@ -60,4 +61,11 @@ export const scrollableRootStyle = style({
 
 export const scrollbar = style({
   width: 6,
+});
+
+/** v0.3.1 #346: 「開ける人」「開けない人」の見出し */
+export const sectionTitleStyle = style({
+  fontSize: cssVar('fontXs'),
+  color: cssVarV2('text/secondary'),
+  padding: '6px 4px 2px',
 });

@@ -24,6 +24,7 @@ import { PermissionService } from '../permission/permission.service';
 import {
   canGrantDocRole,
   isDocDefaultRole,
+  isPageGrantRole,
   type DocAction,
   type DocRole,
 } from '../permission/doc-role';
@@ -168,7 +169,8 @@ export class DocResolver {
   }
 
   @Mutation(() => Boolean)
-  @WorkspaceRole('member')
+  // v0.3.1 #315: 版を戻すのはページの中の操作。reader も入口は通し、Doc_Update で決める
+  @WorkspaceRole('reader')
   async recoverDoc(
     @Args('workspaceId', { type: () => String }) workspaceId: string,
     @Args('guid', { type: () => String }) guid: string,
@@ -297,6 +299,10 @@ export class DocResolver {
       docId,
       actorId,
     );
+    // v0.3.1 #315: 管理可能は配らない（使う層に配れるのは編集可能・読み取り専用・アクセス不可）
+    if (!isPageGrantRole(role)) {
+      throw new BadRequestException(`ページで配れない権限です: ${role}`);
+    }
     if (actorRole === null || !canGrantDocRole(actorRole, role)) {
       throw new ForbiddenException(
         `自分より強い権限は付与できません: ${role}`,

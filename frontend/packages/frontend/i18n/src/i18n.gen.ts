@@ -1270,7 +1270,11 @@ export function useAFFiNEI18N(): {
       */
     ["com.ofuro.workspace.role.admin"](): string;
     /**
-      * `Reader`
+      * `Member (can edit)`
+      */
+    ["com.ofuro.workspace.role.member"](): string;
+    /**
+      * `Member (read only)`
       */
     ["com.ofuro.workspace.role.reader"](): string;
     /**
@@ -5483,11 +5487,11 @@ export function useAFFiNEI18N(): {
         readonly name: string;
     }): string;
     /**
-      * `Change role to reader (read only)`
+      * `Change role to member (read only)`
       */
     ["com.affine.payment.member.team.change.reader"](): string;
     /**
-      * `You have successfully changed {{name}}'s role to reader (read only).`
+      * `You have successfully changed {{name}}'s role to member (read only).`
       */
     ["com.affine.payment.member.team.change.reader.notify.message"](options: {
         readonly name: string;
@@ -7861,7 +7865,7 @@ export function useAFFiNEI18N(): {
       */
     ["com.affine.share-menu.option.permission.no-access"](): string;
     /**
-      * `Members in workspace`
+      * `Permission for members without an individual setting`
       */
     ["com.affine.share-menu.option.permission.label"](): string;
     /**
@@ -7932,17 +7936,57 @@ export function useAFFiNEI18N(): {
       */
     ["com.affine.share-menu.member-management.update-fail"](): string;
     /**
-      * `{{memberCount}} collaborators in the doc`
+      * `Admin: can always open`
       */
-    ["com.affine.share-menu.member-management.header"](options: {
-        readonly memberCount: string;
+    ["com.affine.share-menu.member-management.reason.admin"](): string;
+    /**
+      * `{{role}} (same as others)`
+      */
+    ["com.affine.share-menu.member-management.reason.general"](options: {
+        readonly role: string;
     }): string;
     /**
-      * `Add collaborators`
+      * `{{role}} (individual)`
+      */
+    ["com.affine.share-menu.member-management.reason.individual"](options: {
+        readonly role: string;
+    }): string;
+    /**
+      * `Other workspace members`
+      */
+    ["com.affine.share-menu.member-management.others"](): string;
+    /**
+      * `{{role}} (member, read only)`
+      */
+    ["com.affine.share-menu.member-management.reason.reader-limit"](options: {
+        readonly role: string;
+    }): string;
+    /**
+      * `Use general access`
+      */
+    ["com.affine.share-menu.member-management.reset-individual"](): string;
+    /**
+      * `Admins can open this page regardless of this setting.`
+      */
+    ["com.affine.share-menu.member-management.admin-cannot-change"](): string;
+    /**
+      * `Not available`
+      */
+    ["com.affine.page-permission.page-only.title"](): string;
+    /**
+      * `This action is not allowed with page-level edit permission.`
+      */
+    ["com.affine.page-permission.page-only.description"](): string;
+    /**
+      * `Manage members`
+      */
+    ["com.affine.share-menu.member-management.header"](): string;
+    /**
+      * `Add people`
       */
     ["com.affine.share-menu.member-management.add-collaborators"](): string;
     /**
-      * `Send invite`
+      * `Add people`
       */
     ["com.affine.share-menu.invite-editor.header"](): string;
     /**
@@ -7950,7 +7994,7 @@ export function useAFFiNEI18N(): {
       */
     ["com.affine.share-menu.invite-editor.manage-members"](): string;
     /**
-      * `Invite`
+      * `Add`
       */
     ["com.affine.share-menu.invite-editor.invite"](): string;
     /**
@@ -7958,7 +8002,7 @@ export function useAFFiNEI18N(): {
       */
     ["com.affine.share-menu.invite-editor.no-found"](): string;
     /**
-      * `Invite other members`
+      * `Search by name or email`
       */
     ["com.affine.share-menu.invite-editor.placeholder"](): string;
     /**

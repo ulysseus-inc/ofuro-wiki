@@ -6,12 +6,14 @@ import { DocService } from '../doc/doc.service';
 import {
   fromWorkspaceRole,
   toDocRole,
+  toUseLayerRole,
   type DocRole,
 } from './doc-role';
 import { PermissionService } from './permission.service';
 import {
   DocRoleEnum,
   PaginatedGrantedDocUserType,
+  PageAccessType,
 } from './permission.model';
 
 /**
@@ -81,8 +83,12 @@ export class DocTypeResolver {
     //
     // 設定があればそれ。無ければ「ワークスペースのメンバーが得るもの」＝
     // ワークスペースのロール member を 4.2 に通した結果
+    //
+    // v0.3.1 #315: 既に保存された Manager は、判定どおり Editor と出す（3 章）。
+    // 画面に管理可能の選択肢は無く、そのまま返すと空欄になる。保存し直すと Editor になるが、
+    // それは判定と同じ値なので権限は変わらない
     return doc.defaultRole
-      ? toDocRole(doc.defaultRole)
+      ? toUseLayerRole(toDocRole(doc.defaultRole))
       : (fromWorkspaceRole('member') ?? 'None');
   }
 
@@ -130,7 +136,8 @@ export class DocTypeResolver {
           // ⚠️ DB の値をそのまま列挙型に流さない。大文字小文字が違うだけで
           // GraphQL の直列化が落ち、権限UI 全体が壊れる。
           // ただし**値は寄せない**（寄せると表示と実体が食い違う）
-          role: toDocRole(r.role),
+          // v0.3.1 #315: 既に付いた Manager は、判定どおり Editor と出す
+          role: toUseLayerRole(toDocRole(r.role)),
           user: {
             id: r.user?.id ?? '',
             name: r.user?.name ?? undefined,
@@ -146,6 +153,46 @@ export class DocTypeResolver {
     };
   }
 
+  /**
+   * v0.3.1 #346: ワークスペースの全員について、このページの権限と理由
+   * （docs/doc-sharing.md 7 章「メンバーを管理」）。
+   *
+   * ⚠️ 誰が開けるかは運用の情報。共有の設定を変えられる人（管理する層）だけに返す。
+   * ⚠️ **例外を投げないこと**（非 null の項目。投げると `workspace.doc` ごと null になる）。
+   */
+  @ResolveField(() => [PageAccessType])
+  async pageAccessList(
+    @Parent() doc: DocType,
+    @CurrentUser() user: { id: string },
+  ): Promise<PageAccessType[]> {
+    const allowed = await this.permission.can(
+      doc.workspaceId,
+      doc.id,
+      user.id,
+      'Doc_Users_Manage',
+    );
+    if (!allowed) {
+      return [];
+    }
+
+    const rows = await this.permission.listPageAccess(doc.workspaceId, doc.id);
+    const users = await this.docService.findUsers(rows.map((r) => r.userId));
+    const userOf = new Map(users.map((u) => [u.id, u]));
+
+    return rows.map((r) => {
+      const u = userOf.get(r.userId);
+      return {
+        role: r.role,
+        reason: r.reason,
+        user: {
+          id: r.userId,
+          name: u?.name ?? undefined,
+          email: u?.email ?? undefined,
+          avatarUrl: u?.avatarUrl ?? undefined,
+        },
+      };
+    });
+  }
 }
 
 /** 権限が無いときに返すもの。**例外にしない**（上記の理由）。 */

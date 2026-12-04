@@ -44,10 +44,17 @@ export class CommentResolver {
   async comments(
     @Parent() workspace: WorkspaceType,
     @Args('docId', { type: () => String }) docId: string,
+    @CurrentUser() user: { id: string },
     @Args('pagination', { type: () => PaginationInput, nullable: true })
     pagination?: PaginationInput,
   ) {
-    return this.commentService.listComments(workspace.id, docId, pagination);
+    // #312: 読めないページのコメントは出さない（service がページの権限で判定する）
+    return this.commentService.listComments(
+      workspace.id,
+      docId,
+      pagination,
+      user.id,
+    );
   }
 
   @ResolveField(() => PaginatedCommentChangeObjectType)
@@ -55,8 +62,14 @@ export class CommentResolver {
     @Parent() workspace: WorkspaceType,
     @Args('docId', { type: () => String }) docId: string,
     @Args('pagination', { type: () => PaginationInput }) pagination: PaginationInput,
+    @CurrentUser() user: { id: string },
   ) {
-    return this.commentService.listCommentChanges(workspace.id, docId, pagination);
+    return this.commentService.listCommentChanges(
+      workspace.id,
+      docId,
+      pagination,
+      user.id,
+    );
   }
 }
 

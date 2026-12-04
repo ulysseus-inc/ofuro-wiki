@@ -13,6 +13,7 @@ import { DocSelectorDialog } from './selectors/doc-selector';
 import { TagSelectorDialog } from './selectors/tag-selector';
 import { SettingDialog } from './setting';
 import { SignInDialog } from './sign-in';
+import { PageOnlyNoticeDialog } from '../../desktop/dialogs/page-only-notice';
 
 const GLOBAL_DIALOGS = {
   //   'create-workspace': CreateWorkspaceDialog,
@@ -27,6 +28,7 @@ const GLOBAL_DIALOGS = {
 };
 
 const WORKSPACE_DIALOGS = {
+  'page-only-notice': PageOnlyNoticeDialog,
   //   'doc-info': DocInfoDialog,
   //   'collection-editor': CollectionEditorDialog,
   'tag-selector': TagSelectorDialog,

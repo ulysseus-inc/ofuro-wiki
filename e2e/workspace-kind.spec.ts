@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { test, expect, type Page } from '@playwright/test';
 import * as path from 'path';
 import {
@@ -521,7 +522,7 @@ test.describe('ワークスペースの種類（#297）', () => {
   /** ja.json の文言（docs/workspace-member-roles.md 3 章） */
   const MENU = {
     toAdmin: 'ワークスペース管理者に変更',
-    toReader: '閲覧者（読み取りのみ）に変更',
+    toReader: 'メンバー（読み取り専用）に変更',
     assignOwner: '所有者として割り当てる',
   };
 
@@ -643,7 +644,9 @@ test.describe('ワークスペースの種類（#297）', () => {
     await expect(page.getByTestId('import-workspace-backup')).toHaveCount(0);
   });
 
-  test('共有の書き出しは、ワークスペース管理者に出し、メンバーには出さない', async ({ page }) => {
+  test('共有の「ストレージ」（書き出し・画像の完全な削除）は、ワークスペース管理者に出し、メンバーには出さない（#313）', async ({
+    page,
+  }) => {
     test.setTimeout(180_000);
     const manager = await authCookie(MANAGER.email, MANAGER.password);
     const member = await authCookie(MEMBER.email, MEMBER.password);
@@ -658,10 +661,57 @@ test.describe('ワークスペースの種類（#297）', () => {
       await expect(page.getByTestId('export-workspace-backup')).toBeVisible({ timeout: 15_000 });
 
       await openWorkspaceAs(page, MEMBER, wsId);
-      await openWorkspaceSetting(page, 'storage');
-      // 見出しが出てから数える（読み込み前の 0 件で通らないように）
-      await expect(page.getByTestId('current-workspace-note')).toBeVisible({ timeout: 15_000 });
-      await expect(page.getByTestId('export-workspace-backup')).toHaveCount(0);
+      await page.locator('[data-testid="slider-bar-workspace-setting-button"]').click();
+      // 隣の項目が出てから数える（読み込み前の 0 件で通らないように）
+      await expect(page.locator('[data-testid="workspace-setting:members"]')).toBeVisible({
+        timeout: 15_000,
+      });
+      await page.waitForTimeout(2_000);
+      await expect(page.locator('[data-testid="workspace-setting:storage"]')).toHaveCount(0);
+
+      // ⚠️ 画面で隠すだけでなく、サーバーでも断る（戻せないため）
+      const del = (cookie: string, permanently: boolean) =>
+        gql(
+          cookie,
+          `mutation ($w: String!, $k: String!, $p: Boolean) { deleteBlob(workspaceId: $w, key: $k, permanently: $p) }`,
+          { w: wsId, k: 'e2e-no-such-blob', p: permanently },
+        );
+      const release = (cookie: string) =>
+        gql(cookie, `mutation ($w: String!) { releaseDeletedBlobs(workspaceId: $w) }`, { w: wsId });
+
+      expect((await del(member, true)).errors?.length).toBeGreaterThan(0);
+      expect((await release(member)).errors?.length).toBeGreaterThan(0);
+      // 印を付けるだけの削除（戻せる）は、メンバーのまま
+      expect((await del(member, false)).errors).toBeUndefined();
+      expect((await del(manager, true)).errors).toBeUndefined();
+      expect((await release(manager)).errors).toBeUndefined();
+      // 共有のシステム管理者は、招待されていなくても通る（素通り・effectiveRole が owner）
+      const admin = await authCookie(ADMIN.email, ADMIN.password);
+      expect((await del(admin, true)).errors).toBeUndefined();
+      expect((await release(admin)).errors).toBeUndefined();
+
+      // ⚠️ 印を付けた画像を、同じキーの別の中身で上書きさせない（戻せない差し替えになるため）
+      const original = Buffer.from(`e2e-original-${Date.now()}`);
+      const key = createHash('sha256').update(original).digest('base64url');
+      const put = (data: Buffer) =>
+        fetch(`${API}/api/workspaces/${wsId}/blobs/${key}`, {
+          method: 'PUT',
+          headers: { Cookie: member, 'Content-Type': 'image/png' },
+          body: data,
+        });
+      expect((await put(original)).status).toBe(200);
+      await gql(
+        member,
+        `mutation ($w: String!, $k: String!) { deleteBlob(workspaceId: $w, key: $k) }`,
+        { w: wsId, k: key },
+      );
+      expect((await put(Buffer.from('replaced'))).status).toBe(400);
+      // 同じ画像を貼り直したら戻る
+      expect((await put(original)).status).toBe(200);
+      const got = await fetch(`${API}/api/workspaces/${wsId}/blobs/${key}`, {
+        headers: { Cookie: manager },
+      });
+      expect(Buffer.from(await got.arrayBuffer()).equals(original)).toBe(true);
     } finally {
       await deleteWorkspaceAsAdmin(API, wsId);
     }

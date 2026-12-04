@@ -866,6 +866,27 @@ export const oauthProvidersQuery = {
 }`,
 };
 
+export const getPageAccessListQuery = {
+  id: 'getPageAccessListQuery' as const,
+  op: 'getPageAccessList',
+  query: `query getPageAccessList($docId: String!, $workspaceId: String!) {
+  workspace(id: $workspaceId) {
+    doc(docId: $docId) {
+      pageAccessList {
+        role
+        reason
+        user {
+          id
+          name
+          email
+          avatarUrl
+        }
+      }
+    }
+  }
+}`,
+};
+
 export const getPageGrantedUsersListQuery = {
   id: 'getPageGrantedUsersListQuery' as const,
   op: 'getPageGrantedUsersList',

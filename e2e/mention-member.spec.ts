@@ -1,8 +1,10 @@
 import { test, expect, type Page } from '@playwright/test';
 import {
+  addToShared,
   createNewPage,
+  deleteWorkspaceAsAdmin,
   dismissDevOverlay,
-  getOwnedWorkspaceId,
+  importSharedWorkspace,
   waitForWorkspaceInitialized,
 } from './helpers';
 
@@ -65,19 +67,32 @@ async function gql(cookie: string, query: string, variables?: Record<string, unk
   return json.data;
 }
 
-/** ブラウザで指定のユーザーとしてサインインし、自分のワークスペース（無ければ作られる）を開く */
-async function openOwnWorkspaceAs(page: Page, user: typeof AUTHOR) {
+/**
+ * 共有ワークスペースを作り、AUTHOR（ワークスペース管理者）と TARGET（メンバー）を入れて、AUTHOR として開く。
+ *
+ * #297（v0.3.0）でプライベートは本人だけになり、人を招待できない。以前は自分のワークスペースに
+ * 招待していたため、準備の段階で断られていた（2026-12-02 に発覚）。
+ */
+async function openSharedAs(
+  page: Page,
+  authorCookie: string,
+  targetCookie: string,
+): Promise<string> {
+  const wsId = await importSharedWorkspace(API, `e2e-mention-${Date.now()}`);
+  await addToShared(API, wsId, authorCookie, 'Admin');
+  await addToShared(API, wsId, targetCookie, 'Write');
+
   const res = await page.request.post('/api/auth/sign-in', {
-    data: { email: user.email, password: user.password },
+    data: { email: AUTHOR.email, password: AUTHOR.password },
     headers: { 'Content-Type': 'application/json' },
   });
   expect(res.ok()).toBe(true);
 
-  await page.goto('/');
-  await page.waitForURL(/\/workspace\//, { timeout: 30_000 });
+  await page.goto(`/workspace/${wsId}/all`);
+  await page.waitForURL(new RegExp(`/workspace/${wsId}`), { timeout: 30_000 });
   await dismissDevOverlay(page);
-  // ⚠️ 中身の書き込みが終わるまで待つ。途中で離れると中身の無いワークスペースが残る
   await waitForWorkspaceInitialized(page);
+  return wsId;
 }
 
 /** 相手に届いた Mention 通知の件数 */
@@ -105,25 +120,10 @@ test.describe('メンバーのメンション（#217）', () => {
     );
 
     // --- 準備: メンションする人のワークスペース（画面で作らせる。API では中身が作られない）
-    await openOwnWorkspaceAs(page, AUTHOR);
-    const wsId = await getOwnedWorkspaceId(page);
-    expect(wsId).toBeTruthy();
-    if (!wsId) {
-      return;
-    }
+    const wsId = await openSharedAs(page, authorCookie, targetCookie);
 
     try {
       // --- 準備: メンションされる人を参加させ、既存の通知を既読にしておく
-      const invited = await gql(
-        authorCookie,
-        `mutation ($w: String!, $e: [String!]!) { inviteMembers(workspaceId: $w, emails: $e) { inviteId } }`,
-        { w: wsId, e: [TARGET.email] },
-      );
-      await gql(
-        targetCookie,
-        `mutation ($w: String!, $i: String!) { acceptInviteById(workspaceId: $w, inviteId: $i) }`,
-        { w: wsId, i: invited.inviteMembers[0].inviteId },
-      );
       await gql(targetCookie, `mutation { readAllNotifications }`);
       expect(await mentionCount(targetCookie)).toBe(0);
 
@@ -157,7 +157,7 @@ test.describe('メンバーのメンション（#217）', () => {
       await expect(mention).toContainText(TARGET.name);
     } finally {
       // 後片付け: ワークスペースごと消す（通知も消える）
-      await gql(authorCookie, `mutation ($id: String!) { deleteWorkspace(id: $id) }`, { id: wsId });
+      await deleteWorkspaceAsAdmin(API, wsId);
     }
   });
 });
@@ -176,24 +176,9 @@ test.describe('@ だけのメンバーの候補（#220）', () => {
     const targetId: string = (await gql(targetCookie, `{ currentUser { id } }`)).currentUser.id;
 
     // --- 準備: メンションする人のワークスペースに、相手を参加させる
-    await openOwnWorkspaceAs(page, AUTHOR);
-    const wsId = await getOwnedWorkspaceId(page);
-    expect(wsId).toBeTruthy();
-    if (!wsId) {
-      return;
-    }
+    const wsId = await openSharedAs(page, authorCookie, targetCookie);
 
     try {
-      const invited = await gql(
-        authorCookie,
-        `mutation ($w: String!, $e: [String!]!) { inviteMembers(workspaceId: $w, emails: $e) { inviteId } }`,
-        { w: wsId, e: [TARGET.email] },
-      );
-      await gql(
-        targetCookie,
-        `mutation ($w: String!, $i: String!) { acceptInviteById(workspaceId: $w, inviteId: $i) }`,
-        { w: wsId, i: invited.inviteMembers[0].inviteId },
-      );
 
       // --- 画面: 新しいページの本文で @ を押すだけ（文字は打たない）
       await page.reload({ waitUntil: 'domcontentloaded' });
@@ -207,7 +192,7 @@ test.describe('@ だけのメンバーの候補（#220）', () => {
         page.locator(`affine-linked-doc-popover icon-button[data-id="${targetId}"]`),
       ).toBeVisible({ timeout: 15_000 });
     } finally {
-      await gql(authorCookie, `mutation ($id: String!) { deleteWorkspace(id: $id) }`, { id: wsId });
+      await deleteWorkspaceAsAdmin(API, wsId);
     }
   });
 });
@@ -243,24 +228,9 @@ test.describe('メンションできる相手（#223）', () => {
     const targetCookie = await authCookie(TARGET.email, TARGET.password);
     const targetId: string = (await gql(targetCookie, `{ currentUser { id } }`)).currentUser.id;
 
-    await openOwnWorkspaceAs(page, AUTHOR);
-    const wsId = await getOwnedWorkspaceId(page);
-    expect(wsId).toBeTruthy();
-    if (!wsId) {
-      return;
-    }
+    const wsId = await openSharedAs(page, authorCookie, targetCookie);
 
     try {
-      const invited = await gql(
-        authorCookie,
-        `mutation ($w: String!, $e: [String!]!) { inviteMembers(workspaceId: $w, emails: $e) { inviteId } }`,
-        { w: wsId, e: [TARGET.email] },
-      );
-      await gql(
-        targetCookie,
-        `mutation ($w: String!, $i: String!) { acceptInviteById(workspaceId: $w, inviteId: $i) }`,
-        { w: wsId, i: invited.inviteMembers[0].inviteId },
-      );
 
       await page.reload({ waitUntil: 'domcontentloaded' });
       await waitForWorkspaceInitialized(page);
@@ -275,7 +245,7 @@ test.describe('メンションできる相手（#223）', () => {
       });
       await expect(popover.locator('icon-button[data-id="invite"]')).toHaveCount(0);
     } finally {
-      await gql(authorCookie, `mutation ($id: String!) { deleteWorkspace(id: $id) }`, { id: wsId });
+      await deleteWorkspaceAsAdmin(API, wsId);
     }
   });
 
@@ -287,25 +257,10 @@ test.describe('メンションできる相手（#223）', () => {
     const outsiderId: string = (await gql(outsiderCookie, `{ currentUser { id } }`)).currentUser
       .id;
 
-    await openOwnWorkspaceAs(page, AUTHOR);
-    const wsId = await getOwnedWorkspaceId(page);
-    expect(wsId).toBeTruthy();
-    if (!wsId) {
-      return;
-    }
+    const wsId = await openSharedAs(page, authorCookie, targetCookie);
 
     try {
       // --- 準備: 相手を参加させ、題の付いたページを画面で作る（台帳に題が載る）
-      const invited = await gql(
-        authorCookie,
-        `mutation ($w: String!, $e: [String!]!) { inviteMembers(workspaceId: $w, emails: $e) { inviteId } }`,
-        { w: wsId, e: [TARGET.email] },
-      );
-      await gql(
-        targetCookie,
-        `mutation ($w: String!, $i: String!) { acceptInviteById(workspaceId: $w, inviteId: $i) }`,
-        { w: wsId, i: invited.inviteMembers[0].inviteId },
-      );
       await gql(targetCookie, `mutation { readAllNotifications }`);
 
       const realTitle = `e2e223 本当の題 ${Date.now()}`;
@@ -352,7 +307,7 @@ test.describe('メンションできる相手（#223）', () => {
         )
         .toBe(realTitle);
     } finally {
-      await gql(authorCookie, `mutation ($id: String!) { deleteWorkspace(id: $id) }`, { id: wsId });
+      await deleteWorkspaceAsAdmin(API, wsId);
     }
   });
 });

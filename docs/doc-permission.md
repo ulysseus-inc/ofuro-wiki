@@ -895,6 +895,13 @@ return role !== null;     // ← ロールが何であれ null でなければ�
   DocPermission(役員B) = Reader
 ```
 
+> ⚠️ **v0.3.1（#315・2026-11-28）で、`reader` の扱いを改めた。** 正は [`permission-matrix.md`](permission-matrix.md) 3.1・3.2。
+> - `reader` を上げられるのは `DocPermission[利用者] = Editor` だけ。`defaultRole` では `Reader` より強くしない（一般アクセスはほぼ全ページで `Editor` のため、上げるとほぼ全ページで書けてしまう）
+> - 上げても、通すのはページの中の操作（本文・題・版を戻す）だけ。ゴミ箱・ページの作成・タグ・フォルダは、ワークスペースの役割の門で断ったまま
+> - `Manager` は使う層には配らない。既にある `Manager` は `Editor` として扱う
+>
+> 下の「置換」の説明は、`member` と、`reader` を下げる向きには今も当てはまる。
+
 #### なぜ「置換」なのか（`min` を取らない）
 
 ドキュメントの設定は、**ワークスペースのロールを完全に置き換える。**
@@ -1032,11 +1039,11 @@ if (role === 'owner' || role === 'manager' || (role === 'editor' && ...)) { ... 
 |---|---|---|
 | `space:join` | Socket.IO | ワークスペースのメンバーであること（doc 判定なし） |
 | `space:leave` | Socket.IO | 判定不要 |
-| `space:load-doc` | Socket.IO | `Doc_Read` |
+| `space:load-doc` | Socket.IO | `Doc_Read`。**読めないときは、存在しないページと同じ空の応答**（拒否を返さない。v0.3.1 #314） |
 | `space:push-doc-update` | Socket.IO | `Doc_Update` |
 | `space:load-doc-timestamps` | Socket.IO | **一覧の絞り込み**（`filterReadable`）＋**未認証は拒否** |
 | `space:delete-doc` | Socket.IO | `Doc_Trash` |
-| `space:join-awareness` | Socket.IO | `Doc_Read` |
+| `space:join-awareness` | Socket.IO | `Doc_Read`。読めないときは**参加させずに成功を返す**（存在しないページと同じ応答。#314） |
 | `space:leave-awareness` | Socket.IO | 判定不要 |
 | `space:update-awareness` | Socket.IO | `Doc_Read`（**→ 6.7**） |
 | `space:load-awarenesses` | Socket.IO | `Doc_Read`（同上） |
@@ -1065,6 +1072,13 @@ if (role === 'owner' || role === 'manager' || (role === 'editor' && ...)) { ... 
 | `updateDocDefaultRole` | GraphQL | `Doc_Users_Manage`（**全員の判定に効く**） |
 | `workspace.doc.defaultRole` | GraphQL | `Doc_Read`（8章を参照） |
 | `workspace.doc.grantedUsersList` | GraphQL | `Doc_Users_Read` |
+| `workspace.doc.pageAccessList` | GraphQL | `Doc_Users_Manage`（v0.3.1 #346。全員の権限と理由。管理する層だけ） |
+| `workspace.comments` / `workspace.commentChanges` | GraphQL | `Doc_Comments_Read`（読めなければ空。存在を伝えない。v0.3.1 #312） |
+| `createComment` / `createReply` / `uploadCommentAttachment` | GraphQL | `Doc_Comments_Create`（#312） |
+| `resolveComment` | GraphQL | `Doc_Comments_Resolve`（#312） |
+| `deleteComment` / `deleteReply` | GraphQL | 書いた本人で `Doc_Comments_Read`。他人のものは `Doc_Comments_Delete`（#312） |
+| `updateComment` / `updateReply` | GraphQL | 書いた本人で `Doc_Comments_Read`（#312） |
+| `mentionUser` | GraphQL | 送る人も受ける人も `Doc_Read`（#223） |
 | バックリンク（#101 実装時） | GraphQL | **一覧の絞り込み** |
 
 > **`workspace.recentlyUpdatedDocs` / `workspace.publicDocs` は表から外した。**
@@ -1266,6 +1280,7 @@ ofuro-wiki は AI 機能（AI 検索・要約・ナレッジグラフ）を将�
 | `updateDocDefaultRole` | `Doc_Users_Manage` |
 | `workspace.doc.defaultRole` | `Doc_Read`（**→ 下記**） |
 | `workspace.doc.grantedUsersList` | `Doc_Users_Read` |
+| `workspace.doc.pageAccessList` | `Doc_Users_Manage` |
 | `workspace.doc.permissions` | `Doc_Read` |
 
 > **⚠️ `defaultRole` は `Doc_Users_Read` にしない。**
@@ -1349,7 +1364,9 @@ ofuro-wiki は AI 機能（AI 検索・要約・ナレッジグラフ）を将�
 | 1 | `member`(Editor) | 未設定 | 無し | Read ✅ / Update ✅ （**従来どおり**） |
 | 2 | `member`(Editor) | **`None`** | 無し | **Read ❌**（← 役員限定ページ。**これが本 Issue の目的**） |
 | 3 | `member`(Editor) | **`None`** | `Reader` | **Read ✅ / Update ❌**（個別に許可） |
-| 4 | `reader`(Reader) | 未設定 | `Editor` | **Update ✅**（doc の設定が**置換**する） |
+| 4 | `reader`(Reader) | 未設定 | `Editor` | **Update ✅ / Trash ❌ / Users_Manage ❌**（個別の Editor だけが上げる。ページの中だけ。v0.3.1） |
+| 4b | `reader`(Reader) | `Editor` | 無し | **Read ✅ / Update ❌**（一般アクセスでは上げない。v0.3.1） |
+| 4c | `member`(Editor) | 未設定 | `Manager` | **Update ✅ / Users_Manage ❌**（使う層の Manager は Editor として扱う。v0.3.1） |
 | 5 | `member`(Editor) | 未設定 | **`None`** | **Read ❌**（その人だけ外す） |
 | 6 | 非メンバー | `Reader` | 無し | **Read ❌**（**ワークスペースに居ないなら見えない**） |
 | 7 | 非メンバー | 未設定 | `Reader` | **Read ❌**（同上。**doc だけ許可しても入れない**） |

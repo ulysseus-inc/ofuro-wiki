@@ -10,6 +10,7 @@ import { WorkspaceKind } from '../../common/workspace-kind';
 import {
   DocRoleEnum,
   PaginatedGrantedDocUserType,
+  PageAccessType,
 } from '../permission/permission.model';
 
 export enum Permission {
@@ -256,6 +257,10 @@ export class DocType {
 
   @Field(() => PaginatedGrantedDocUserType)
   grantedUsersList: PaginatedGrantedDocUserType;
+
+  // v0.3.1 #346: 値は DocTypeResolver が解決する（Doc_Users_Manage が要る）
+  @Field(() => [PageAccessType])
+  pageAccessList: PageAccessType[];
 
   @Field({ nullable: true })
   createdAt?: Date;

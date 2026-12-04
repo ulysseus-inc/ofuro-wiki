@@ -1,10 +1,4 @@
-import {
-  Menu,
-  MenuItem,
-  MenuTrigger,
-  notify,
-  Tooltip,
-} from '@ofuro/component';
+import { Menu, MenuItem, MenuTrigger, notify, Tooltip } from '@ofuro/component';
 import { useAsyncCallback } from '@ofuro/core/components/hooks/affine-async-hooks';
 import { DocGrantedUsersService } from '@ofuro/core/modules/permissions';
 import { ShareInfoService } from '@ofuro/core/modules/share-doc';
@@ -22,8 +16,6 @@ import * as styles from './styles.css';
 
 const getRoleName = (t: ReturnType<typeof useI18n>, role?: DocRole) => {
   switch (role) {
-    case DocRole.Manager:
-      return t['com.affine.share-menu.option.permission.can-manage']();
     case DocRole.Editor:
       return t['com.affine.share-menu.option.permission.can-edit']();
     case DocRole.Reader:
@@ -66,6 +58,8 @@ export const MembersPermission = ({
         });
         await docGrantedUsersService.updateDocDefaultRole(docRole);
         shareInfoService.shareInfo.revalidate();
+        // 個別の設定が無い人の権限が変わる。一覧を読み直す
+        await docGrantedUsersService.refreshPageAccess();
       } catch (error) {
         const err = UserFriendlyError.fromAny(error);
         notify.error({
@@ -76,10 +70,6 @@ export const MembersPermission = ({
     },
     [docGrantedUsersService, shareInfoService.shareInfo]
   );
-
-  const selectManage = useCallback(() => {
-    changePermission(DocRole.Manager);
-  }, [changePermission]);
 
   const selectEdit = useCallback(() => {
     if (hittingPaywall) {
@@ -123,14 +113,6 @@ export const MembersPermission = ({
           }}
           items={
             <>
-              <MenuItem
-                onSelect={selectManage}
-                selected={docDefaultRole === DocRole.Manager}
-              >
-                <div className={styles.publicItemRowStyle}>
-                  {t['com.affine.share-menu.option.permission.can-manage']()}
-                </div>
-              </MenuItem>
               <MenuItem
                 onSelect={selectEdit}
                 selected={docDefaultRole === DocRole.Editor}

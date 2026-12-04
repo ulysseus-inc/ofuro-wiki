@@ -33,7 +33,6 @@ import { Public } from '../../common/decorators/public.decorator';
 import { PrismaService } from '../../prisma.service';
 import { PermissionService } from '../permission/permission.service';
 import { DiscoveryRevisionService } from '../discovery/discovery-revision.service';
-import { DOC_ACTIONS, roleCan } from '../permission/doc-role';
 
 const memberStatusLogger = new Logger('WorkspaceMemberStatus');
 
@@ -266,8 +265,12 @@ export class WorkspaceResolver {
   ) {
     // #97: ⚠️ タイトルを返すため、読めない doc は「無い」ものとして扱う。
     // null を返せば存在自体が伝わらない（仕様書 6.8）
-    const role = await this.permission.getDocRole(workspace.id, docId, user.id);
-    if (role === null || !roleCan(role, 'Doc_Read')) return null;
+    const permissions = await this.permission.docPermissions(
+      workspace.id,
+      docId,
+      user.id,
+    );
+    if (permissions === null) return null;
 
     const meta = await this.prisma.docMeta.findUnique({
       where: {
@@ -293,9 +296,7 @@ export class WorkspaceResolver {
       // #97: ⚠️ 画面はこの値で表示・非表示を決める。
       // ワークスペースのロールではなく**実効ロール**から作る。
       // ここがずれると「編集できないのに編集ボタンが出る」ことになる
-      permissions: Object.fromEntries(
-        DOC_ACTIONS.map((a) => [a, roleCan(role, a)]),
-      ),
+      permissions,
     };
   }
 

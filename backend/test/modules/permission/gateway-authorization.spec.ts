@@ -185,7 +185,7 @@ describe('GraphQL の各経路が doc 単位の判定を通る (#97)', () => {
 
   it('workspace.doc は読めない doc を返さない', () => {
     const body = handlerOf(read('workspace/workspace.resolver.ts'), 'doc');
-    expect(body).toContain('this.permission.getDocRole(');
+    expect(body).toContain('this.permission.docPermissions(');
     expect(body).toContain('return null');
   });
 
@@ -195,7 +195,9 @@ describe('GraphQL の各経路が doc 単位の判定を通る (#97)', () => {
    */
   it('permissions は実効ロールから作られる', () => {
     const source = read('workspace/workspace.resolver.ts');
-    expect(source).toContain('roleCan(role,');
+    // v0.3.1 #315: reader の層の制限も効くよう、can と同じ判定（docPermissions）から作る
+    expect(source).toContain('this.permission.docPermissions(');
+    expect(source).not.toContain('roleCan(role,');
     // 旧実装（ワークスペースのロールから組み立てる）が復活していないこと
     expect(source).not.toContain('buildDocPermissions');
   });

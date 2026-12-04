@@ -110,9 +110,54 @@ describe('認可の真理値表 (#97)', () => {
       expect(await can(s, 'Doc_Update')).toBe(false);
     });
 
-    it('4. reader × 個別=Editor → 書ける（doc の設定が置換する）', async () => {
+    /** v0.3.1 #315: 個別の Editor だけが reader を上げる。ページの中の操作だけ */
+    it('4. reader × 個別=Editor → ページの中だけ書ける', async () => {
       const s: Setup = { workspace: 'reader', userPerm: 'Editor' };
       expect(await can(s, 'Doc_Update')).toBe(true);
+      expect(await can(s, 'Doc_Restore')).toBe(true);
+      expect(await can(s, 'Doc_Trash')).toBe(false);
+      expect(await can(s, 'Doc_Duplicate')).toBe(false);
+      expect(await can(s, 'Doc_Users_Manage')).toBe(false);
+    });
+
+    /** v0.3.1 #315: 一般アクセスはほぼ全ページで Editor。上げると役割の意味が無くなる */
+    it('4b. reader × doc既定=Editor → 読むだけ', async () => {
+      const s: Setup = { workspace: 'reader', docDefault: 'Editor' };
+      expect(await can(s, 'Doc_Read')).toBe(true);
+      expect(await can(s, 'Doc_Update')).toBe(false);
+    });
+
+    /** v0.3.1 #315: 共有の設定を変えられるのは管理する層だけ */
+    it('4c. member × 個別=Manager → 編集可能として扱う', async () => {
+      const s: Setup = { workspace: 'member', userPerm: 'Manager' };
+      expect(await can(s, 'Doc_Update')).toBe(true);
+      expect(await can(s, 'Doc_Users_Manage')).toBe(false);
+    });
+
+    it('4d. member × doc既定=Manager → 編集可能として扱う', async () => {
+      const s: Setup = { workspace: 'member', docDefault: 'Manager' };
+      expect(await can(s, 'Doc_Update')).toBe(true);
+      expect(await can(s, 'Doc_Users_Manage')).toBe(false);
+    });
+
+    it('4e. reader × 個別=Manager → ページの中だけ書ける', async () => {
+      const s: Setup = { workspace: 'reader', userPerm: 'Manager' };
+      expect(await can(s, 'Doc_Update')).toBe(true);
+      expect(await can(s, 'Doc_Trash')).toBe(false);
+      expect(await can(s, 'Doc_Users_Manage')).toBe(false);
+    });
+
+    /** 画面はこの値でボタンを出す。can と食い違うと、押せるのに断られる */
+    it('4g. 画面に渡す可否も、reader の制限が効く', async () => {
+      const s: Setup = { workspace: 'reader', userPerm: 'Editor' };
+      const p = await makeService(s).docPermissions(WS, DOC, USER);
+      expect(p?.Doc_Update).toBe(true);
+      expect(p?.Doc_Trash).toBe(false);
+    });
+
+    it('4f. member × 個別=Editor → ゴミ箱へ移せる（使う層の編集可能は従来どおり）', async () => {
+      const s: Setup = { workspace: 'member', userPerm: 'Editor' };
+      expect(await can(s, 'Doc_Trash')).toBe(true);
     });
 
     it('5. member × 個別=None → その人だけ読めない', async () => {
@@ -750,6 +795,51 @@ describe('権限昇格の総当たり (#97)', () => {
       const start = source.indexOf(`async ${name}(`);
       const body = source.slice(start, source.indexOf('\n  @', start));
       expect(body).toContain('this.requireGrantable(');
+    },
+  );
+});
+
+/**
+ * v0.3.1 #315: 使う層に配れるのは、編集可能・読み取り専用・アクセス不可だけ
+ * （docs/permission-matrix.md 3 章）。管理可能を配ると、その人がさらに別の人へ見せられる。
+ */
+describe('使う層に配れるロール (#315)', () => {
+  const {
+    DOC_DEFAULT_ROLES,
+    isPageGrantRole,
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+  } = require('../../../src/modules/permission/doc-role');
+
+  it.each(['Editor', 'Reader', 'None'])('%s は配れる', (role) => {
+    expect(isPageGrantRole(role)).toBe(true);
+  });
+
+  it.each(['Owner', 'Manager', 'Commenter', 'External'])(
+    '%s は配れない',
+    (role) => {
+      expect(isPageGrantRole(role)).toBe(false);
+    },
+  );
+
+  it('一般アクセスにも管理可能を保存できない', () => {
+    expect(DOC_DEFAULT_ROLES).not.toContain('Manager');
+  });
+
+  /** 配る側の実装が、実際にこの検査を通っていること。 */
+  it.each(['grantDocUserRoles', 'updateDocUserRole'])(
+    '%s が使う層に配れるロールを検査している',
+    (name) => {
+      const fs = require('fs');
+      const path = require('path');
+      const source = fs.readFileSync(
+        path.join(__dirname, '../../../src/modules/doc/doc.resolver.ts'),
+        'utf-8',
+      );
+      const start = source.indexOf(`async ${name}(`);
+      const body = source.slice(start, source.indexOf('\n  @', start));
+      expect(body).toContain('requireGrantable(');
+      const guard = source.slice(source.indexOf('private async requireGrantable('));
+      expect(guard).toContain('isPageGrantRole(');
     },
   );
 });

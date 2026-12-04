@@ -79,7 +79,9 @@ export class DiscoveryResolver {
    *   全員が読み込み直したあと、別の版で消す（7.7.5 の段2）
    */
   @Mutation(() => DocMetaWriteResultType)
-  @WorkspaceRole('member')
+  // v0.3.1 #315: 題はページの中の操作。reader も入口は通し、ページの Doc_Update で決める
+  // （reader が持つのは個別の編集可能のときだけ。setTitle → requireUpdate）
+  @WorkspaceRole('reader')
   async setDocTitle(
     @Args('workspaceId', { type: () => String }) workspaceId: string,
     @Args('docId', { type: () => String }) docId: string,
